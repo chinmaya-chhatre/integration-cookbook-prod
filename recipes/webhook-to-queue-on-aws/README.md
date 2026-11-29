@@ -6,7 +6,7 @@ is unavailable, without acknowledging work that has not reached durable storage.
 **Local configuration demonstration.** The Compose stack runs a signed acknowledgement
 edge, the pinned HookScope receiver, an SQS bridge, LocalStack, a polling worker
 and a persistent idempotent HTTP target. The `.wip` marker remains while the
-recipe's troubleshooting and customer handover work is developed.
+recipe's customer handover work is developed.
 CI runs the queue stack smoke checks separately from the completed-recipe matrix.
 
 ## Problem and scope
@@ -408,3 +408,8 @@ that a duplicate is deleted without a second target call. It accelerates visibil
 only for these temporary queues and deletes them on exit. CI requires this check.
 The demonstration queues keep their configured five-receive redrive policy.
 A live operator must investigate and reconcile a DLQ message before replaying it.
+
+## Troubleshooting
+
+Use the read-only queue and ledger checks, symptom table, runtime examples and
+reviewed replay procedure when delivery stalls. [Troubleshooting and recovery](TROUBLESHOOTING.md)
