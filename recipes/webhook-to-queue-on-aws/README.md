@@ -6,7 +6,7 @@ is unavailable, without acknowledging work that has not reached durable storage.
 **Local configuration demonstration.** The Compose stack runs a signed acknowledgement
 edge, the pinned HookScope receiver, an SQS bridge, LocalStack, a polling worker
 and a persistent idempotent HTTP target. The `.wip` marker remains while the
-recipe's full happy-path, failure-mode and customer handover work is developed.
+recipe's troubleshooting and customer handover work is developed.
 CI runs the queue stack smoke checks separately from the completed-recipe matrix.
 
 ## Problem and scope
@@ -244,7 +244,12 @@ behavior. Infrastructure is never applied by the recipe's validation workflow.
 
 The local smoke checks cover queue-confirmed acknowledgement, rejected signatures,
 queue outages, duplicate queue copies, processing, deletion, and service restart.
-The broader failure-injection and recovery acceptance matrix remains unfinished.
+Failure injection covers retryable target responses and transport errors, duplicate
+and out-of-order independent jobs, concurrent receives, process interruption before
+and after target commit, failed ledger writes and failed queue deletion. Isolated
+LocalStack queues additionally verify receive-budget exhaustion, DLQ arrival and
+explicit replay with the original identity. Queue retention expiry and live AWS
+restore behavior require deployment-specific validation.
 
 ## AWS references
 
@@ -374,3 +379,32 @@ docker compose --project-directory . -f docker-compose.base.yml -f recipes/webho
 ```
 
 Attachment URLs are carried as metadata. The worker does not fetch their contents.
+
+## Queue failure and recovery tests
+
+Run the deterministic fault suite from the repository root with
+`python -m pytest recipes/webhook-to-queue-on-aws/tests/test_queue_failures.py`.
+The suite reopens persistent worker and target databases between attempts. It
+checks that 429, 500, timeouts and connection errors leave work undeleted, and
+that a later successful attempt uses the original key and payload. Crash injection
+covers the interval before the target call, a lost response after target commit,
+a process interruption after target commit, a ledger write rollback, and a failed
+queue deletion. Target deduplication closes the target-commit/worker-commit gap.
+Concurrent duplicate receives and reordered independent jobs retain one effect
+per business identity. Permanent failures stop repeated target calls, while a
+conflicting payload preserves the recorded outcome for operator review.
+
+With the local stack running, execute the LocalStack recovery check:
+
+```sh
+docker compose --project-directory . -f docker-compose.base.yml -f recipes/webhook-to-queue-on-aws/docker-compose.yml -f recipes/webhook-to-queue-on-aws/private.yml exec -T edge python failure_smoke.py
+```
+
+This check creates isolated temporary source and dead-letter queues, exhausts
+three receives during a simulated target outage, verifies the original envelope
+in the DLQ, and explicitly requeues that reviewed envelope. It then injects target
+429 and 500 responses before delivery to the running idempotent target and checks
+that a duplicate is deleted without a second target call. It accelerates visibility
+only for these temporary queues and deletes them on exit. CI requires this check.
+The demonstration queues keep their configured five-receive redrive policy.
+A live operator must investigate and reconcile a DLQ message before replaying it.
