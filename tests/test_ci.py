@@ -24,6 +24,10 @@ def test_work_in_progress_recipes_stay_out_of_the_matrix():
         assert (ROOT / "recipes" / name / ".wip").exists()
 
 
+def test_finished_queue_recipe_runs_in_the_ci_matrix():
+    assert "webhook-to-queue-on-aws" in list_recipes.recipes(ROOT)
+
+
 def test_recipes_are_the_non_underscore_folders(tmp_path):
     for name in ("stripe-invoice-paid-to-slack", "_template", ".hidden", "github-pr-to-jira"):
         (tmp_path / "recipes" / name).mkdir(parents=True)

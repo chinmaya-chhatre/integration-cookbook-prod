@@ -5,9 +5,9 @@ is unavailable, without acknowledging work that has not reached durable storage.
 
 **Local configuration demonstration.** The Compose stack runs a signed acknowledgement
 edge, the pinned HookScope receiver, an SQS bridge, LocalStack, a polling worker
-and a persistent idempotent HTTP target. The `.wip` marker remains while the
-recipe's customer handover work is developed.
-CI runs the queue stack smoke checks separately from the completed-recipe matrix.
+and a persistent idempotent HTTP target. The recipe includes its customer
+handover pack and runs in the completed-recipe CI matrix.
+CI also requires the queue stack smoke checks and Terraform validation.
 
 ## Problem and scope
 
@@ -413,3 +413,9 @@ A live operator must investigate and reconcile a DLQ message before replaying it
 
 Use the read-only queue and ledger checks, symptom table, runtime examples and
 reviewed replay procedure when delivery stalls. [Troubleshooting and recovery](TROUBLESHOOTING.md)
+
+## Customer handover
+
+Use the discovery questions, FAQ, acceptance evidence and go-live checklist to
+agree on the target contract and operational ownership before deployment.
+[Customer pack and handover record](CUSTOMER-PACK.md)

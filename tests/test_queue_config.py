@@ -206,7 +206,6 @@ def test_configuration_contains_complete_private_stack():
     rules = json.loads((RECIPE / "rules.json").read_text())["rules"]
     assert rules[0]["name"] == runtime.RULE
     assert rules[0]["target_url"] == runtime.BRIDGE
-    assert (RECIPE / ".wip").exists()
 
 
 @pytest.mark.parametrize("status", [200, 503])
