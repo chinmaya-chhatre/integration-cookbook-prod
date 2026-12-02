@@ -1,0 +1,60 @@
+# Merge after docker-compose.base.yml from the repository root.
+x-slack-service: &slack-service
+  build:
+    context: .
+    dockerfile: recipes/slack-slash-command-bot/Dockerfile
+  env_file: ./recipes/slack-slash-command-bot/recipe.env
+  volumes:
+    - slack-jobs:/data
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+    interval: 3s
+    timeout: 2s
+    retries: 15
+
+services:
+  ingress:
+    <<: *slack-service
+    command: ["python", "runtime.py", "ingress"]
+    ports:
+      - "127.0.0.1:${SLACK_PORT:-8082}:8080"
+
+  dispatcher:
+    <<: *slack-service
+    command: ["python", "runtime.py", "dispatcher"]
+    depends_on:
+      hookscope:
+        condition: service_healthy
+
+  worker:
+    <<: *slack-service
+    command: ["python", "runtime.py", "worker"]
+    depends_on:
+      callback:
+        condition: service_healthy
+
+  callback:
+    <<: *slack-service
+    command: ["python", "runtime.py", "callback"]
+    environment:
+      PORT: "9000"
+    volumes:
+      - slack-callbacks:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz')"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+
+  hookscope:
+    environment:
+      HOOKSCOPE_ADMIN_PASSWORD: cookbook-slack-admin
+      HOOKSCOPE_SECRET_GENERIC: cookbook-generic-secret
+    depends_on:
+      worker:
+        condition: service_healthy
+
+volumes:
+  slack-jobs:
+  slack-callbacks:
+

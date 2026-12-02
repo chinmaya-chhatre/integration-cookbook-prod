@@ -183,3 +183,20 @@ jobs:
       - name: Stop queue demonstration
         if: always()
         run: docker compose --project-directory . -f docker-compose.base.yml -f recipes/webhook-to-queue-on-aws/docker-compose.yml -f recipes/webhook-to-queue-on-aws/private.yml down -v
+
+  slack-stack:
+    name: Slack command stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HOOKSCOPE_RULES_FILE: ./recipes/slack-slash-command-bot/rules.json
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start pinned Slack demonstration stack
+        run: docker compose -f docker-compose.base.yml -f recipes/slack-slash-command-bot/docker-compose.yml up --build --wait -d
+      - name: Require signed command and delayed response
+        run: docker compose -f docker-compose.base.yml -f recipes/slack-slash-command-bot/docker-compose.yml exec -T ingress python smoke.py
+      - name: Stop Slack demonstration stack
+        if: always()
+        run: docker compose -f docker-compose.base.yml -f recipes/slack-slash-command-bot/docker-compose.yml down -v
+

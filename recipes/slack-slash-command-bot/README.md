@@ -3,9 +3,10 @@
 A support engineer types `/support-status INC-1042` and needs a useful answer even when
 the lookup takes longer than Slack allows for the initial HTTP response.
 
-> **Design preview.** This page defines the intended integration. The command ingress,
-> Compose configuration, worker and recipe tests are not implemented yet. This recipe
-> is not runnable or ready for a customer deployment.
+> **Configuration demonstration.** The local Compose stack accepts signed synthetic commands,
+> stores jobs durably, routes references through HookScope and sends delayed replies to a mock.
+> The recipe remains in progress while its core design, full scenario tests and customer
+> handover material are developed.
 
 ## 1. Problem and architecture
 
@@ -124,6 +125,67 @@ slower than three seconds. The callback mock will cover ephemeral response conte
 429/500 failures, duplicates, process restarts, expired URLs and ambiguous callback outcomes.
 These are design acceptance criteria, not claims of passing recipe tests.
 
+## 2. Configuration and local demonstration
+
+Start from the repository root with Docker Compose v2.
+
+```bash
+make up RECIPE=slack-slash-command-bot
+docker compose -f docker-compose.base.yml -f recipes/slack-slash-command-bot/docker-compose.yml exec -T ingress python smoke.py
+make logs RECIPE=slack-slash-command-bot
+make down RECIPE=slack-slash-command-bot
+```
+
+The command endpoint binds to `127.0.0.1:8082/slack/commands`. Set `SLACK_PORT`
+to choose another loopback port. HookScope remains at `127.0.0.1:8000` and uses
+the source version pinned by the base Compose file. The worker, dispatcher and callback
+mock are reachable inside the Compose network. Health checks order callback, worker,
+HookScope and dispatcher startup. Ingress can accept durable jobs while HookScope starts.
+
+| File or service | Role |
+|---|---|
+| [rules.json](rules.json) | Routes verified generic job references to `worker:8080/jobs`, with three forwarding attempts |
+| [docker-compose.yml](docker-compose.yml) | Adds the four services and persistent volumes to the base stack |
+| [recipe.env](recipe.env) | Public synthetic credentials, workspace, command and fixed service addresses |
+| [runtime.py](runtime.py) | Minimal service entry points for this configuration demonstration |
+| [smoke.py](smoke.py) | Signs a synthetic command and checks acknowledgement and delayed reply |
+| `slack-jobs` volume | Shared SQLite job/outbox state for ingress, dispatcher and worker |
+| `slack-callbacks` volume | Callback mock's recorded messages |
+
+The ingress verifies the original Slack form before committing its job. The dispatcher
+uses a separate generic HMAC secret for the job reference sent to HookScope.
+HookScope's `slack-command-job` rule matches the verified generic source. The original
+form and callback URL remain in the recipe boundary.
+
+The local callback exception is explicit in `SLACK_DEMO_CALLBACK_ORIGIN`. It permits
+only the configured origin with a `/commands/` path. With this variable absent, the
+runtime permits HTTPS callback URLs under `hooks.slack.com/commands/`. Redirects are
+disabled. The Compose values are published demonstration credentials. Use an isolated
+local environment with synthetic incident identifiers.
+
+The worker waits four seconds to represent a slow dependency, then returns a fixed
+incident status to the mock. This demonstration performs no external incident lookup.
+The smoke check rejects an invalid signature, requires an empty HTTP 200 in less than
+three seconds, repeats the same signed command and requires one ephemeral result.
+
+Jobs and the outbox marker survive a service restart. `make down` removes the named
+volumes and their contents. For a restart that retains them, use
+`docker compose -f docker-compose.base.yml -f recipes/slack-slash-command-bot/docker-compose.yml restart`.
+
+The demonstration bounds callback attempts to three and stops near the thirty-minute
+deadline. A callback timeout or a worker crash after claiming a job needs operator review
+because Slack may already have received the message. Such jobs remain `uncertain` or
+`sending` and are never automatically reclaimed. Retry tuning, crash recovery and the
+full failure-mode suite remain part of the recipe's ongoing development.
+
+### Configuration validation
+
+CI validates the merged Compose configuration, builds the runtime image and runs the
+signed-command smoke check against the pinned HookScope stack. The full Python suite
+also checks rule routing, durable acknowledgement, callback destination restrictions,
+job-reference isolation and service wiring. The `.wip` marker keeps this unfinished
+recipe outside the completed-recipe matrix.
+
 ## Provider references
 
 - [Implementing slash commands](https://docs.slack.dev/interactivity/implementing-slash-commands/):
@@ -132,3 +194,4 @@ These are design acceptance criteria, not claims of passing recipe tests.
   raw-body signatures and timestamp checks.
 - [Handling user interaction](https://docs.slack.dev/interactivity/handling-user-interaction/):
   callback permissions, limits and delayed responses.
+

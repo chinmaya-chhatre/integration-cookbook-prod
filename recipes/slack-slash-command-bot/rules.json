@@ -1,0 +1,15 @@
+{
+  "rules": [
+    {
+      "name": "slack-command-job",
+      "source": "generic",
+      "target_url": "http://worker:8080/jobs",
+      "retry": {
+        "attempts": 3,
+        "backoff_seconds": 1,
+        "max_backoff_seconds": 4
+      }
+    }
+  ]
+}
+
