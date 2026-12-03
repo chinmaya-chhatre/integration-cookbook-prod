@@ -3,10 +3,9 @@
 A support engineer types `/support-status INC-1042` and needs a useful answer even when
 the lookup takes longer than Slack allows for the initial HTTP response.
 
-> **Configuration demonstration.** The local Compose stack accepts signed synthetic commands,
-> stores jobs durably, routes references through HookScope and sends delayed replies to a mock.
-> The recipe remains in progress while its core design, full scenario tests and customer
-> handover material are developed.
+> **Local demonstration.** The Compose stack validates signed commands with a typed command
+> core, stores jobs durably, routes references through HookScope and sends delayed replies to
+> a mock. Full scenario tests and customer handover material are still in progress.
 
 ## 1. Problem and architecture
 
@@ -147,7 +146,7 @@ HookScope and dispatcher startup. Ingress can accept durable jobs while HookScop
 | [rules.json](rules.json) | Routes verified generic job references to `worker:8080/jobs`, with three forwarding attempts |
 | [docker-compose.yml](docker-compose.yml) | Adds the four services and persistent volumes to the base stack |
 | [recipe.env](recipe.env) | Public synthetic credentials, workspace, command and fixed service addresses |
-| [runtime.py](runtime.py) | Minimal service entry points for this configuration demonstration |
+| [runtime.py](runtime.py) | Typed command validation, delayed-response decisions and service entry points |
 | [smoke.py](smoke.py) | Signs a synthetic command and checks acknowledgement and delayed reply |
 | `slack-jobs` volume | Shared SQLite job/outbox state for ingress, dispatcher and worker |
 | `slack-callbacks` volume | Callback mock's recorded messages |
@@ -185,6 +184,55 @@ signed-command smoke check against the pinned HookScope stack. The full Python s
 also checks rule routing, durable acknowledgement, callback destination restrictions,
 job-reference isolation and service wiring. The `.wip` marker keeps this unfinished
 recipe outside the completed-recipe matrix.
+
+## 3. Command handling
+
+The core functions in [runtime.py](runtime.py) separate request validation from storage and
+network operations. `parse_command` accepts the original bytes, authentication headers,
+current time and explicit workspace configuration. It returns a typed `Command` containing
+`job_id`, `incident` and `callback`. It performs no lookup, storage or network I/O.
+
+`verify_signature` authenticates the exact timestamp header and raw body before form decoding.
+Timestamp freshness accepts the inclusive five-minute boundary. Equivalent form encodings
+still require their own signatures. The job fingerprint uses the same timestamp and raw
+bytes, so a repeated signed request maps to the same durable job.
+
+The parser bounds bodies to 16 KiB and forms to 32 fields. It rejects duplicate or missing
+required fields, invalid UTF-8, unsupported workspaces and commands, and incident identifiers
+outside `INC-` followed by one to twelve digits. It trims surrounding incident whitespace.
+Callback validation requires a nonempty `/commands/` path and rejects user information,
+queries and fragments. The local mock exception requires an explicitly configured origin.
+
+| Validation outcome | HTTP status |
+|---|---|
+| Invalid or stale authentication, unsupported workspace or command | 403 |
+| Invalid form, incident identifier or callback | 400 |
+| Empty or oversized body | 413 |
+| Durable storage failure during acceptance | 503 |
+| Valid command committed to storage, including an identical retry | Empty 200 |
+
+`accept` commits the validated command and outbox marker in one SQLite transaction before
+acknowledgement. The worker retains the atomic claim and completion state in that same store.
+`response_body` produces the fixed ephemeral lookup result. `callback_outcome` translates an
+explicit callback response into the state saved by the worker.
+
+| Callback response | Persisted state | Worker HTTP status |
+|---|---|---|
+| 2xx | `completed` | 200 |
+| 429 or 5xx | `pending`, subject to the attempt and expiry limits | 503 |
+| Other explicit response, including a redirect | `rejected` | 200 |
+| Network error with an ambiguous delivery outcome | `uncertain` | 200 |
+
+The core checks cover raw signature bytes, timestamp boundaries, malformed commands,
+destination policy and response decisions. Worker adapter tests verify that the chosen
+state and attempt count reach SQLite and the result remains ephemeral. Service entry points
+reject JSON arrays and other non-object worker or callback payloads with HTTP 400.
+
+Run these checks from the repository root.
+
+```bash
+python -m pytest recipes/slack-slash-command-bot/tests/test_core.py
+```
 
 ## Provider references
 

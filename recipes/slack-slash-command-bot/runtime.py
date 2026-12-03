@@ -1,4 +1,4 @@
-"""Minimal local services for the signed Slack command demonstration."""
+"""Typed command handling and local services for delayed Slack responses."""
 
 from __future__ import annotations
 
@@ -13,10 +13,12 @@ import time
 from http import HTTPStatus
 from socketserver import ThreadingMixIn
 from threading import Thread
+from typing import Literal, TypedDict
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
+from wsgiref.types import StartResponse, WSGIApplication, WSGIEnvironment
 
 from common import signing
 
@@ -54,59 +56,114 @@ def initialize() -> None:
         db.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
 
 
-def allowed_callback(url: str) -> bool:
-    parsed = urlsplit(url)
-    if parsed.username is not None or parsed.password is not None or parsed.fragment:
+class Command(TypedDict):
+    job_id: str
+    incident: str
+    callback: str
+
+
+class CommandError(ValueError):
+    """A rejected command with its safe HTTP status."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__("Command rejected")
+        self.status = status
+
+
+def callback_allowed(url: str, demo_origin: str | None = None) -> bool:
+    """Allow Slack capabilities or the explicitly configured local mock origin."""
+    try:
+        parsed = urlsplit(url)
+        if parsed.username is not None or parsed.password is not None or parsed.fragment or parsed.query:
+            return False
+        if not parsed.path.startswith("/commands/") or parsed.path == "/commands/":
+            return False
+        if demo_origin and f"{parsed.scheme}://{parsed.netloc}" == demo_origin:
+            return True
+        return parsed.scheme == "https" and parsed.netloc == "hooks.slack.com"
+    except ValueError:
         return False
-    demo = os.environ.get("SLACK_DEMO_CALLBACK_ORIGIN")
-    if demo and f"{parsed.scheme}://{parsed.netloc}" == demo:
-        return parsed.path.startswith("/commands/") and not parsed.query
-    return (
-        parsed.scheme == "https"
-        and parsed.netloc == "hooks.slack.com"
-        and parsed.path.startswith("/commands/")
-        and not parsed.query
+
+
+def allowed_callback(url: str) -> bool:
+    return callback_allowed(url, os.environ.get("SLACK_DEMO_CALLBACK_ORIGIN"))
+
+
+def verify_signature(raw: bytes, headers: dict[str, str], secret: str, now: float) -> str:
+    """Authenticate the original timestamp and body before decoding form fields."""
+    timestamp = headers.get("timestamp", "")
+    signature = headers.get("signature", "")
+    if not re.fullmatch(r"[0-9]{1,12}", timestamp) or abs(now - int(timestamp)) > 300:
+        raise CommandError(403)
+    expected = (
+        "v0="
+        + hmac.new(secret.encode(), b"v0:" + timestamp.encode() + b":" + raw, hashlib.sha256).hexdigest()
     )
+    if not signature.isascii() or not hmac.compare_digest(expected, signature):
+        raise CommandError(403)
+    return timestamp
+
+
+def parse_command(
+    raw: bytes,
+    headers: dict[str, str],
+    now: float,
+    *,
+    secret: str,
+    team_id: str,
+    command: str,
+    demo_origin: str | None = None,
+) -> Command:
+    """Return a validated job without performing storage, lookup or network I/O."""
+    if not 0 < len(raw) <= MAX_BODY:
+        raise CommandError(413)
+    timestamp = verify_signature(raw, headers, secret, now)
+    try:
+        pairs = parse_qsl(
+            raw.decode("utf-8"),
+            keep_blank_values=True,
+            strict_parsing=True,
+            errors="strict",
+            max_num_fields=32,
+        )
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise CommandError(400)
+        if fields["team_id"] != team_id or fields["command"] != command:
+            raise CommandError(403)
+        incident = fields["text"].strip()
+        if not re.fullmatch(r"INC-[0-9]{1,12}", incident):
+            raise CommandError(400)
+        callback = fields["response_url"]
+        if not callback_allowed(callback, demo_origin):
+            raise CommandError(400)
+    except CommandError:
+        raise
+    except (KeyError, ValueError, UnicodeError):
+        raise CommandError(400) from None
+    job_id = hmac.new(secret.encode(), timestamp.encode() + b":" + raw, hashlib.sha256).hexdigest()
+    return {"job_id": job_id, "incident": incident, "callback": callback}
 
 
 def accept(raw: bytes, headers: dict[str, str], now: float) -> int:
     try:
-        timestamp = headers["timestamp"]
-        if abs(now - int(timestamp)) > 300:
-            return 403
-        expected = signing.slack(raw, os.environ["SLACK_SIGNING_SECRET"], timestamp=int(timestamp)).headers[
-            "X-Slack-Signature"
-        ]
-        if not hmac.compare_digest(expected, headers["signature"]):
-            return 403
-        pairs = parse_qsl(raw.decode("utf-8"), keep_blank_values=True, strict_parsing=True)
-        fields = dict(pairs)
-        if len(fields) != len(pairs):
-            return 400
-        if (
-            fields["team_id"] != os.environ["SLACK_TEAM_ID"]
-            or fields["command"] != os.environ["SLACK_COMMAND"]
-        ):
-            return 403
-        incident = fields["text"].strip()
-        if not re.fullmatch(r"INC-[0-9]{1,12}", incident):
-            return 400
-        callback = fields["response_url"]
-        if not allowed_callback(callback):
-            return 400
-        job_id = hmac.new(
-            os.environ["SLACK_SIGNING_SECRET"].encode(),
-            timestamp.encode() + b":" + raw,
-            hashlib.sha256,
-        ).hexdigest()
+        command = parse_command(
+            raw,
+            headers,
+            now,
+            secret=os.environ["SLACK_SIGNING_SECRET"],
+            team_id=os.environ["SLACK_TEAM_ID"],
+            command=os.environ["SLACK_COMMAND"],
+            demo_origin=os.environ.get("SLACK_DEMO_CALLBACK_ORIGIN"),
+        )
         with connect() as db:
             db.execute(
                 "INSERT OR IGNORE INTO jobs (id, incident, callback, received) VALUES (?, ?, ?, ?)",
-                (job_id, incident, callback, now),
+                (command["job_id"], command["incident"], command["callback"], now),
             )
         return 200
-    except (KeyError, ValueError, UnicodeError):
-        return 400
+    except CommandError as error:
+        return error.status
     except sqlite3.Error:
         return 503
 
@@ -142,6 +199,25 @@ def dispatch_once() -> None:
             continue
 
 
+CallbackState = Literal["completed", "pending", "rejected"]
+
+
+def callback_outcome(status: int) -> tuple[CallbackState, int]:
+    """Translate an explicit callback response into persisted state and worker status."""
+    if 200 <= status < 300:
+        return "completed", 200
+    if status == 429 or status >= 500:
+        return "pending", 503
+    return "rejected", 200
+
+
+def response_body(incident: str) -> bytes:
+    """Build the deterministic local lookup result with user-only visibility."""
+    return json.dumps(
+        {"response_type": "ephemeral", "text": f"{incident}: investigation in progress"}
+    ).encode()
+
+
 def deliver(job_id: str) -> int:
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -155,9 +231,7 @@ def deliver(job_id: str) -> int:
             return 200
         db.execute("UPDATE jobs SET state = 'sending', attempts = attempts + 1 WHERE id = ?", (job_id,))
     time.sleep(float(os.environ.get("SLACK_LOOKUP_SECONDS", "4")))
-    body = json.dumps(
-        {"response_type": "ephemeral", "text": f"{row['incident']}: investigation in progress"}
-    ).encode()
+    body = response_body(row["incident"])
     try:
         if not allowed_callback(row["callback"]):
             state, result = "rejected", 200
@@ -165,12 +239,7 @@ def deliver(job_id: str) -> int:
             state, result = "expired", 200
         else:
             status = post(row["callback"], body, {"Content-Type": "application/json"})
-            if 200 <= status < 300:
-                state, result = "completed", 200
-            elif status == 429 or status >= 500:
-                state, result = "pending", 503
-            else:
-                state, result = "rejected", 200
+            state, result = callback_outcome(status)
     except OSError:
         state, result = "uncertain", 200
     with connect() as db:
@@ -178,9 +247,9 @@ def deliver(job_id: str) -> int:
     return result
 
 
-def application(role: str):
-    def app(environ, start_response):
-        def respond(code: int, body: bytes = b""):
+def application(role: str) -> WSGIApplication:
+    def app(environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
+        def respond(code: int, body: bytes = b"") -> list[bytes]:
             start_response(
                 f"{code} {HTTPStatus(code).phrase}",
                 [("Content-Type", "application/json"), ("Content-Length", str(len(body)))],
@@ -223,6 +292,8 @@ def application(role: str):
                     )
                 )
             data = json.loads(body)
+            if not isinstance(data, dict):
+                return respond(400)
             if role == "worker":
                 job_id = data["job_id"]
                 if not isinstance(job_id, str) or not re.fullmatch(r"[a-f0-9]{64}", job_id):
