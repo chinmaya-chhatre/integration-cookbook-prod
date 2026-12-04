@@ -5,7 +5,7 @@ the lookup takes longer than Slack allows for the initial HTTP response.
 
 > **Local demonstration.** The Compose stack validates signed commands with a typed command
 > core, stores jobs durably, routes references through HookScope and sends delayed replies to
-> a mock. Full scenario tests and customer handover material are still in progress.
+> a mock. Failure-mode tests and customer handover material are still in progress.
 
 ## 1. Problem and architecture
 
@@ -115,14 +115,13 @@ account for response limits and uncertain timeouts. Expired callbacks become a t
 job outcome; replaying an old HookScope event cannot renew the URL. Longer work needs a
 separately authorized messaging path, outside this recipe's initial scope.
 
-### Planned validation
+### Validation coverage
 
-Acceptance tests will exercise exact form bytes signed with the existing
-[Slack request builder](../../common/signing.py), invalid and stale signatures,
-workspace rejection, durable acceptance before acknowledgement, and a lookup deliberately
-slower than three seconds. The callback mock will cover ephemeral response content,
-429/500 failures, duplicates, process restarts, expired URLs and ambiguous callback outcomes.
-These are design acceptance criteria, not claims of passing recipe tests.
+The command core checks exact form signatures, timestamp freshness, workspace restrictions
+and callback policy. Signed happy-path tests cover durable acknowledgement, HookScope
+forwarding and delayed ephemeral replies, including a lookup slower than three seconds.
+The dedicated failure-mode scenarios for retries, process restarts, expired URLs and
+ambiguous delivery outcomes are still in progress.
 
 ## 2. Configuration and local demonstration
 
@@ -165,7 +164,8 @@ local environment with synthetic incident identifiers.
 The worker waits four seconds to represent a slow dependency, then returns a fixed
 incident status to the mock. This demonstration performs no external incident lookup.
 The smoke check rejects an invalid signature, requires an empty HTTP 200 in less than
-three seconds, repeats the same signed command and requires one ephemeral result.
+three seconds for each of three signed commands, repeats the first command and requires
+exactly one ephemeral result per distinct invocation.
 
 Jobs and the outbox marker survive a service restart. `make down` removes the named
 volumes and their contents. For a restart that retains them, use
@@ -233,6 +233,44 @@ Run these checks from the repository root.
 ```bash
 python -m pytest recipes/slack-slash-command-bot/tests/test_core.py
 ```
+
+## 4. Signed command scenarios
+
+The [happy-path tests](tests/test_slack_happy_paths.py) build realistic form bodies with the
+shared [Slack fixture](../../common/fixtures.py) and sign the final bytes with the shared
+[request signer](../../common/signing.py). Context includes workspace, channel, user,
+trigger and callback fields. The user name contains Unicode, spaces, a plus sign and an
+ampersand to exercise form escaping through the ingress HTTP endpoint.
+
+| Command text | Expected lookup identifier |
+|---|---|
+| `INC-1` | `INC-1` |
+| ` INC-1042 ` | `INC-1042` |
+| `INC-123456789012` | `INC-123456789012` |
+
+Each scenario verifies an empty acknowledgement within three seconds and a committed
+pending job before dispatch. It then exercises the outbox dispatcher, the recipe's actual
+rule in HookScope, the worker HTTP endpoint and a local callback server. Assertions cover
+verified generic capture, job-reference-only notification, successful forwarding, persisted
+completion and one correctly formatted ephemeral reply. Separate invocations carry distinct
+callback capabilities and must each receive their own incident result.
+
+The Python tests run HookScope in-process using the same pinned source as CI. Only the
+dispatcher's HTTP connection to that in-process app uses a test adapter. Ingress, worker
+and callback requests cross local HTTP servers. A dedicated scenario waits 3.1 seconds
+during the lookup after acknowledgement. The Docker check exercises the running Compose
+services with the configured four-second lookup and requires all three expected replies,
+allowing them to arrive in any order.
+
+Run the recipe checks from the repository root with the development dependencies and the
+CI-pinned HookScope source importable.
+
+```bash
+make test RECIPE=slack-slash-command-bot
+```
+
+The full Python 3.11 and 3.12 suites collect these tests even while the recipe retains
+its `.wip` marker.
 
 ## Provider references
 
