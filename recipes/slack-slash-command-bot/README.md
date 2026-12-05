@@ -306,6 +306,13 @@ Pending outbox work can recover automatically. A job left `sending` or `uncertai
 needs review of the receiver before any deliberate recovery action, because the callback
 capability provides no idempotency guarantee.
 
+## 6. Troubleshooting
+
+Use the symptom table, read-only job counters and reviewed recovery procedure when a
+command is acknowledged but its delayed reply is missing. The guide includes observed
+synthetic outputs and explains the `sending` and `uncertain` review boundary.
+[Troubleshooting and recovery](TROUBLESHOOTING.md)
+
 ## Provider references
 
 - [Implementing slash commands](https://docs.slack.dev/interactivity/implementing-slash-commands/):
