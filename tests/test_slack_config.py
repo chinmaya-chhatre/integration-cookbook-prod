@@ -151,7 +151,8 @@ def test_stack_has_durable_jobs_private_workers_and_acyclic_startup():
     assert services["worker"]["depends_on"]["callback"]["condition"] == "service_healthy"
     assert not services["ingress"].get("depends_on")
     assert services["dispatcher"]["depends_on"]["hookscope"]["condition"] == "service_healthy"
-    assert (RECIPE / ".wip").exists()
+    assert not (RECIPE / ".wip").exists()
+    assert (RECIPE / "CUSTOMER-PACK.md").is_file()
 
 
 def test_hookscope_routes_only_verified_job_notifications():

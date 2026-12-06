@@ -5,8 +5,8 @@ the lookup takes longer than Slack allows for the initial HTTP response.
 
 > **Local demonstration.** The Compose stack validates signed commands with a typed command
 > core, stores jobs durably, routes references through HookScope and sends delayed replies to
-> a mock. Failure-mode scenarios cover retries and recovery boundaries. Customer handover
-> material is still in progress.
+> a mock. Failure-mode scenarios cover retries and recovery boundaries. The customer pack
+> supplies discovery questions, acceptance evidence and a deployment handover checklist.
 
 ## 1. Problem and architecture
 
@@ -183,8 +183,8 @@ review boundary as well as recovery of pending, unclaimed outbox work.
 CI validates the merged Compose configuration, builds the runtime image and runs the
 signed-command smoke check against the pinned HookScope stack. The full Python suite
 also checks rule routing, durable acknowledgement, callback destination restrictions,
-job-reference isolation and service wiring. The `.wip` marker keeps this unfinished
-recipe outside the completed-recipe matrix.
+job-reference isolation and service wiring. The completed-recipe matrix runs this
+recipe's tests as a dedicated job.
 
 ## 3. Command handling
 
@@ -270,8 +270,8 @@ CI-pinned HookScope source importable.
 make test RECIPE=slack-slash-command-bot
 ```
 
-The full Python 3.11 and 3.12 suites collect these tests even while the recipe retains
-its `.wip` marker.
+The full Python 3.11 and 3.12 suites and the dedicated completed-recipe job collect
+these tests.
 
 ## 5. Failure-mode scenarios
 
@@ -312,6 +312,12 @@ Use the symptom table, read-only job counters and reviewed recovery procedure wh
 command is acknowledged but its delayed reply is missing. The guide includes observed
 synthetic outputs and explains the `sending` and `uncertain` review boundary.
 [Troubleshooting and recovery](TROUBLESHOOTING.md)
+
+## 7. Customer pack
+
+Use the discovery questions, FAQ, acceptance table and go-live checklist to agree on
+incident authorization, callback recovery and operational ownership.
+[Customer pack and handover record](CUSTOMER-PACK.md)
 
 ## Provider references
 
