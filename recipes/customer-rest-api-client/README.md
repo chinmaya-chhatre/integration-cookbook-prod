@@ -1,0 +1,216 @@
+# customer-rest-api-client
+
+A customer needs to copy account records from a paginated REST API into a CRM.
+The first page works in a proof of concept, but an expired token, a rate limit,
+or a lost response can leave the CRM incomplete or create the same contact twice.
+
+> **Architecture preview.** This page defines the integration contract and failure
+> boundaries. Runtime code, Compose configuration and execution tests are planned.
+> The recipe remains marked as work in progress.
+
+## 1. Problem and architecture
+
+The customer wants a repeatable account sync that reports which records reached
+the CRM and where processing stopped. A webhook starts a bounded sync job.
+An account's stable ID and revision identify the intended CRM write.
+
+| Boundary | Proposed contract |
+|---|---|
+| Trigger | Signed generic HMAC event with a stable `job_id` and a bounded `account_group` |
+| Source | Customer API mock, exposing `GET /v1/customers?group=...&cursor=...` |
+| Target | CRM mock, exposing `POST /v1/contacts` with an agreed `Idempotency-Key` contract |
+| Authentication | Separate OAuth2 client credentials for source reads and CRM writes |
+| Acceptance | Worker acknowledges a trigger after committing the job and its input |
+| Completion | Job reaches `completed` only after every page and intended write succeeds |
+| Repeated trigger | Same job ID and input returns the stored job status, without a second run |
+| Conflicting trigger | Reusing a job ID with different input returns a conflict |
+
+These endpoints and field names are the recipe's mock contract. A customer
+deployment needs an adapter for its API, token endpoint, pagination format and
+idempotency behavior.
+
+### Architecture
+
+```mermaid
+flowchart TD
+    Trigger["Signed sync request"] --> Capture["HookScope"]
+    Capture -->|Job reference and bounded group| Worker["Sync worker"]
+    Worker -->|Commit acceptance and write intent| State["SQLite job store"]
+    Worker -->|Client credentials| Auth["OAuth token endpoints"]
+    Worker -->|Bearer token and opaque cursor| Source["Customer API"]
+    Worker -->|Bearer token and stable write key| CRM["CRM API"]
+    Source -->|Records and next cursor| Worker
+    CRM -->|Result or retry decision| Worker
+```
+
+HookScope verifies and captures the trigger, then forwards it to the worker.
+The worker validates the job ID and group, commits the job in SQLite and
+returns HTTP 202. A separate execution loop processes accepted jobs. The
+worker requires a private network boundary or its own authenticated ingress
+when deployed.
+
+A HookScope acknowledgement confirms capture. Worker acceptance confirms the
+durable job. The job status supplies the eventual business outcome. HookScope
+forward retries handle worker acceptance failures. The client owns retries
+of individual token and API requests inside an accepted job. This keeps an
+API rate limit from restarting the entire sync through webhook retries.
+
+The SQLite store records the job input, state, completed cursor boundary and
+each write's stable key, payload digest, request bytes and result. It stores
+credential references separately from these operation records. Database files
+and backups contain customer data and require restricted access and retention.
+
+### Sequence
+
+```mermaid
+sequenceDiagram
+    participant H as HookScope
+    participant W as Sync worker
+    participant A as OAuth endpoints
+    participant S as Customer API
+    participant C as CRM API
+    H->>W: Forward signed job reference
+    W->>W: Commit new job or locate repeated job
+    W-->>H: HTTP 202 with stored job status
+    W->>A: Client credentials for required scopes
+    A-->>W: Access tokens and expiry
+    loop Each page within job limits
+        W->>S: GET page with source token and current cursor
+        alt Rate limited
+            S-->>W: HTTP 429 and optional Retry-After
+            W->>W: Wait within remaining retry budget
+            W->>S: Retry the same page
+        end
+        S-->>W: Validated records and next cursor
+        loop Each record
+            W->>W: Persist write key and immutable payload
+            W->>C: POST contact with target token and write key
+            alt Response lost after CRM commit
+                W->>C: Retry identical bytes with the same key
+                C-->>W: Previously stored result
+            else Write succeeds
+                C-->>W: Contact result
+            end
+            W->>W: Record successful write
+        end
+        W->>W: Commit page completion and next cursor
+    end
+    W->>W: Mark completed after final page
+```
+
+The diagram assumes the requests recover within their limits. A permanent
+error, invalid page or exhausted deadline ends execution with a recorded
+failure or uncertain outcome. It cannot fall through to `completed`.
+
+### OAuth2 lifecycle
+
+Use the client-credentials grant for a confidential service client. The
+proposed mock authenticates the client at its fixed token endpoint and accepts
+a form body with `grant_type=client_credentials` and configured scopes.
+Source and target credentials have separate caches keyed by token endpoint,
+client identity and scopes.
+
+Cache a validated bearer token in memory until its advertised expiry minus
+a safety margin. Require a positive lifetime for caching. Obtain another
+client-credentials token when needed. The recipe does not depend on a
+refresh token. OAuth2 defines these request and response fields in
+[RFC 6749 sections 4.4 and 5.1](https://www.rfc-editor.org/rfc/rfc6749).
+
+Production token and API origins use HTTPS with certificate verification.
+Permit HTTP only for explicitly configured local mock origins. Keep secrets,
+token responses and Authorization headers out of HookScope events, logs and
+saved job results. Disable automatic redirects on authenticated requests.
+A response cannot supply a new token endpoint or destination origin.
+
+On an API 401, invalidate the token used by that request, acquire one
+replacement and retry the same operation once within its existing attempt
+and time budgets. A second 401 stops the operation. Treat a 403 or a token
+endpoint `invalid_client` or `invalid_scope` response as a configuration
+failure. Refreshing credentials does not reset the job deadline.
+
+### Pagination and progress
+
+The proposed source returns an object containing `items` and `next_cursor`.
+Each item has a bounded string `id`, an immutable `revision` and validated
+contact fields. A null `next_cursor` ends the scan. An empty page with a new
+cursor can be followed. Missing fields, invalid types and a repeated cursor
+fail explicitly.
+
+Treat the cursor as an opaque query value on the configured source endpoint.
+Never follow a URL supplied by the response or attach a bearer token to a
+different origin. Bound page size, response bytes, pages per job and total
+elapsed time. These limits make a looping or expanding response stop with a
+diagnosable outcome.
+
+Validate a whole page before writing its contacts. Save the next cursor only
+after every write on that page has a confirmed outcome. A restart may fetch
+the same page, so completed writes remain identifiable. If a cursor expires,
+record the failure and reconcile the affected run before starting a new one.
+
+The source contract must define stable revisions and cursor behavior during
+concurrent changes. Without a snapshot or equivalent API guarantee, a scan
+can observe moving data. A completed job confirms processing of the pages
+returned by the API. It does not establish a point-in-time copy of a changing
+customer system.
+
+### Retry budgets and idempotency
+
+The client uses bounded attempts and a total job deadline, including token
+requests, backoff and API requests. Configure connection and read timeouts.
+Retry eligible reads after network failures, HTTP 429 and selected transient
+5xx responses. Retry writes only when the target's idempotency contract
+covers the request and remains valid.
+
+HTTP 429 may include `Retry-After`, and that field can express delay seconds
+or an HTTP date. Parse both forms. Use bounded exponential backoff with
+jitter when the value is absent or invalid. Wait at least a valid server
+delay. If that delay exceeds the remaining deadline, stop with a deferred
+or rate-limited outcome instead of retrying early. See
+[RFC 6585 section 4](https://www.rfc-editor.org/rfc/rfc6585) and
+[RFC 9110 section 10.2.3](https://www.rfc-editor.org/rfc/rfc9110).
+
+Before a write, persist a key scoped to the integration, source account ID,
+revision and operation. Persist the exact request bytes and their digest.
+Reuse the same key and bytes across retries and process restarts. A new
+attempt number or renewed token must not change the write key. A changed
+revision represents a new intended operation.
+
+The CRM mock will atomically store the key, payload digest, business change
+and response. An identical replay returns its stored result. The same key
+with a different payload returns a conflict. This is an explicit target
+contract, including key scope and retention, that must be confirmed for any
+real API.
+
+A timeout after sending a write can leave its result uncertain. Resume with
+the stored key only while the target's deduplication window covers it.
+Otherwise use a target lookup or operator reconciliation before resending.
+Keep uncertain records visible and stop page advancement. Two workers must
+not claim the same job concurrently. Recovery of a stale claim must preserve
+the stored operation identity and request bytes.
+
+### Validation plan
+
+The implementation will use synthetic customer records, deterministic
+clocks and injectable sleep and randomness so retry scenarios can run
+without real credentials or long delays. Tests will exercise the actual
+signed trigger through HookScope and the worker.
+
+| Scenario | Required evidence |
+|---|---|
+| Multiple pages and multiple records | All expected contacts, final page checkpoint and completed job |
+| Cached token and expiry | Reuse before expiry, renewal before the next protected request |
+| API 401 and permanent authentication failure | One renewal, unchanged write key, bounded failure on repeated rejection |
+| 429 with seconds, date or malformed delay | Correct wait decision and preserved retry budget |
+| Repeated or malformed cursor | Explicit failure with no skipped page checkpoint |
+| Write committed but response lost | Replayed key and bytes produce one CRM business effect |
+| Repeated job or process restart mid-page | Durable operation identity and no second job execution |
+| Key reused with changed input | Conflict without an extra CRM write |
+| Redirect or unapproved response destination | No credential-bearing request leaves the configured origin |
+| Permanent write rejection or exhausted budget | Visible failed or uncertain job, with the last completed page retained |
+
+## Implementation status
+
+The architecture above is ready for review. Configuration, typed client code,
+happy-path and failure-mode tests, troubleshooting evidence and the customer
+handover pack remain to be implemented. The root documentation checks validate
+this page's links and diagram structure.
