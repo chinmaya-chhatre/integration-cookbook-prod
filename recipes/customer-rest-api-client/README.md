@@ -4,9 +4,10 @@ A customer needs to copy account records from a paginated REST API into a CRM.
 The first page works in a proof of concept, but an expired token, a rate limit,
 or a lost response can leave the CRM incomplete or create the same contact twice.
 
-> **Architecture preview.** This page defines the integration contract and failure
-> boundaries. Runtime code, Compose configuration and execution tests are planned.
-> The recipe remains marked as work in progress.
+> **Configuration preview.** The local stack validates signed job intake and the
+> OAuth API contracts. Jobs stay queued: the sync executor, retry handling and
+> end-to-end business execution tests are still planned. The recipe remains
+> marked as work in progress.
 
 ## 1. Problem and architecture
 
@@ -208,9 +209,90 @@ signed trigger through HookScope and the worker.
 | Redirect or unapproved response destination | No credential-bearing request leaves the configured origin |
 | Permanent write rejection or exhausted budget | Visible failed or uncertain job, with the last completed page retained |
 
+## 2. Configuration
+
+Run these commands from the repository root with Docker Compose v2:
+
+```sh
+make up RECIPE=customer-rest-api-client
+docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml exec -T worker python smoke.py
+make down RECIPE=customer-rest-api-client
+```
+
+The smoke probe submits a signed generic trigger through HookScope, waits for
+its durable queued job, authenticates separately to both mock token endpoints,
+reads two source pages and checks CRM write replay and key conflicts. It does
+not run a customer sync. The same probe is a blocking GitHub CI job. A passing
+healthcheck confirms configuration and storage access, not business completion.
+
+[Compose](docker-compose.yml) extends the pinned HookScope base and waits for
+healthy dependencies in this order: source and CRM, worker, then HookScope.
+Only HookScope is reachable from the host, on localhost port 8000 by default.
+The worker and mocks have no published ports. Use an isolated local Docker
+network: worker intake trusts that boundary and does not authenticate direct
+callers. Do not expose it as a public endpoint.
+
+[Rules](rules.json) forward verified generic events to `http://worker:8080/jobs`.
+The body contains exactly `job_id` and `account_group`, each 1 to 64 ASCII
+letters, digits, underscores or hyphens. Repeating a job ID and identical group
+returns its queued status. A different group returns HTTP 409. Acceptance is
+committed in SQLite before HTTP 202; database errors return HTTP 503.
+`executor_available: false` explicitly identifies this preview's queued jobs.
+
+### Settings and credentials
+
+[recipe.env](recipe.env) contains public synthetic credentials, never customer
+secrets. [settings.py](settings.py) validates settings before serving requests.
+Source and CRM have distinct client IDs, secrets and scopes. The fixed token
+endpoint on each origin is `/oauth/token`; the mocks require HTTP Basic client
+authentication and the form fields `grant_type=client_credentials` and `scope`.
+Demo bearer tokens expire after 60 seconds in the advertised contract; these
+synthetic mocks accept their fixed tokens and do not model expiry enforcement.
+They are not production OAuth servers.
+
+| Setting | Local value or bound |
+|---|---|
+| `REST_SOURCE_ORIGIN` | `http://source:9000`; resource `/v1/customers` |
+| `REST_TARGET_ORIGIN` | `http://crm:9000`; resource `/v1/contacts` |
+| `REST_SOURCE_SCOPE` / `REST_TARGET_SCOPE` | `customers.read` / `contacts.write` |
+| `REST_ALLOW_LOCAL_HTTP` | `true` for explicit `source`, `crm`, localhost and loopback mock hosts only |
+| `REST_STATE_DB` | `/data/jobs.sqlite3` |
+| `REST_PAGE_SIZE` / `REST_MAX_PAGES` | 2 / 20, with bounds 1 to 100 / 1 to 10,000 |
+| `REST_MAX_RESPONSE_BYTES` | 65,536; maximum 10 MiB |
+| `REST_MAX_ATTEMPTS` | 4; maximum 10 |
+| `REST_JOB_TIMEOUT_SECONDS` | 120; maximum 3,600 |
+| `REST_REQUEST_TIMEOUT_SECONDS` | 5; must be shorter than the job deadline |
+| `REST_TOKEN_MARGIN_SECONDS` | 5; maximum 60 |
+| `REST_IDEMPOTENCY_WINDOW_SECONDS` | 86,400; must exceed the job deadline |
+
+These bounds configure the future executor. This preview validates them but
+does not yet execute its pagination, expiry, deadline or retry policy. Origins
+must contain no user information, path, query or fragment. HTTPS is required
+outside the explicit local HTTP allowlist. Do not put secrets in origins, job
+bodies, logs or command lines. For a real deployment supply secret-managed
+environment overrides, disable local HTTP, use TLS and restrict ingress.
+The synthetic bootstrap services must be replaced by the real adapters.
+
+### State and mock contracts
+
+The named `rest-jobs` volume preserves accepted job IDs and groups. The separate
+`rest-contacts` volume preserves mock write keys, exact-byte payload digests and
+stored results. Restarting containers retains them; `make down` removes the
+volumes. They contain synthetic customer data and still need appropriate access
+controls when adapted. The mock retains keys until the volume is deleted; it
+does not simulate a real API's retention expiration.
+
+The source mock accepts `group=demo`, returns `acct-1` then `acct-2` using the
+opaque `page-two` cursor, and rejects other groups or cursors. The CRM mock
+requires `Idempotency-Key`, commits each new key with its payload digest and
+response, returns the stored response for identical bytes, and returns HTTP 409
+for different bytes. These are configuration probes of the agreed mock
+contracts. They do not exercise the future worker's API requests.
+
 ## Implementation status
 
-The architecture above is ready for review. Configuration, typed client code,
-happy-path and failure-mode tests, troubleshooting evidence and the customer
-handover pack remain to be implemented. The root documentation checks validate
-this page's links and diagram structure.
+Architecture and local configuration are available. Typed sync execution,
+happy-path and failure-mode business tests, troubleshooting evidence and the
+customer handover pack remain to be implemented. Configuration tests and the
+Compose smoke probe validate the preview; documentation checks validate links
+and diagram structure.

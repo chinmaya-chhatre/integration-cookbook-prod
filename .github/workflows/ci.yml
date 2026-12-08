@@ -200,3 +200,18 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.base.yml -f recipes/slack-slash-command-bot/docker-compose.yml down -v
 
+  rest-stack:
+    name: REST client configuration stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HOOKSCOPE_RULES_FILE: ./recipes/customer-rest-api-client/rules.json
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start pinned REST configuration preview
+        run: docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml up --build --wait -d
+      - name: Require signed intake and OAuth mock contracts
+        run: docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml exec -T worker python smoke.py
+      - name: Stop REST configuration preview
+        if: always()
+        run: docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml down -v

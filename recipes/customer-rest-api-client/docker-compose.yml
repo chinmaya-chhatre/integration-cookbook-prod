@@ -1,0 +1,59 @@
+# Merge after docker-compose.base.yml from the repository root.
+x-rest-service: &rest-service
+  build:
+    context: .
+    dockerfile: recipes/customer-rest-api-client/Dockerfile
+  env_file: ./recipes/customer-rest-api-client/recipe.env
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+    interval: 3s
+    timeout: 2s
+    retries: 15
+
+services:
+  worker:
+    <<: *rest-service
+    command: ["python", "bootstrap.py", "worker"]
+    volumes:
+      - rest-jobs:/data
+    depends_on:
+      source:
+        condition: service_healthy
+      crm:
+        condition: service_healthy
+
+  source:
+    <<: *rest-service
+    command: ["python", "bootstrap.py", "source"]
+    environment:
+      PORT: "9000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz')"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+
+  crm:
+    <<: *rest-service
+    command: ["python", "bootstrap.py", "crm"]
+    environment:
+      PORT: "9000"
+    volumes:
+      - rest-contacts:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz')"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+
+  hookscope:
+    environment:
+      HOOKSCOPE_ADMIN_PASSWORD: cookbook-rest-admin
+      HOOKSCOPE_SECRET_GENERIC: cookbook-rest-trigger-secret
+    depends_on:
+      worker:
+        condition: service_healthy
+
+volumes:
+  rest-jobs:
+  rest-contacts:
