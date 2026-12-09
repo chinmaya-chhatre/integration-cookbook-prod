@@ -1,4 +1,4 @@
-"""Probe configuration wiring, not completion of a customer sync."""
+"""Require a signed trigger to complete a two-page customer sync."""
 
 import base64
 import hashlib
@@ -38,12 +38,14 @@ def main():
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         code, status = request("http://worker:8080/jobs/" + job_id)
-        if code == 200:
-            assert status["state"] == "queued" and status["executor_available"] is False
+        if code == 200 and status["state"] == "completed":
+            assert status["pages"] == 2 and status["contacts"] == 2 and status["executor_available"]
             break
+        if code == 200 and status["state"] in {"failed", "uncertain"}:
+            raise AssertionError(status["error"])
         time.sleep(0.2)
     else:
-        raise AssertionError("Signed trigger never reached durable worker intake")
+        raise AssertionError("Signed trigger did not complete its sync")
 
     for origin, client, secret, scope, endpoint in (
         (
@@ -75,17 +77,15 @@ def main():
         assert code == 200, code
         headers = {"Authorization": "Bearer " + token["access_token"]}
         if endpoint == "/v1/contacts":
-            headers.update({"Idempotency-Key": job_id, "Content-Type": "application/json"})
-            payload = b'{"id":"config-probe"}'
-            assert request(origin + endpoint, payload, headers)[0] == 201
-            assert request(origin + endpoint, payload, headers)[0] == 200
-            assert request(origin + endpoint, b'{"id":"changed"}', headers)[0] == 409
+            code, contacts = request(origin + endpoint, headers=headers)
+            assert code == 200
+            assert {item["id"] for item in contacts["items"]} == {"acct-1", "acct-2"}
         else:
             code, page = request(origin + endpoint, headers=headers)
             assert code == 200 and page["next_cursor"] == "page-two"
             code, page = request(origin + endpoint + "&cursor=page-two", headers=headers)
             assert code == 200 and page["next_cursor"] is None
-    print("Configuration verified: signed intake queued, separate OAuth clients, pagination and write replay")
+    print("Sync verified: signed intake completed, two pages and two confirmed contacts")
 
 
 if __name__ == "__main__":

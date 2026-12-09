@@ -1,7 +1,4 @@
-"""Local configuration probe: durable intake and synthetic OAuth API contracts.
-
-No sync executor runs here. Accepted jobs remain queued until one is implemented.
-"""
+"""Local REST sync runtime and synthetic OAuth API contracts."""
 
 import base64
 import hashlib
@@ -12,8 +9,10 @@ import re
 import sqlite3
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
 from urllib.parse import parse_qs, urlsplit
 
+from executor import Executor, initialize_store, job_status
 from settings import load_settings
 
 
@@ -22,8 +21,8 @@ def connect(settings):
 
 
 def initialize(settings):
+    initialize_store(settings)
     with connect(settings) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, group_name TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS writes (key TEXT PRIMARY KEY, digest TEXT, response TEXT)")
 
 
@@ -33,7 +32,7 @@ def dispatch(role, settings, method, path, headers, body):
     if method == "GET" and path == "/healthz":
         with connect(settings) as db:
             db.execute("SELECT 1")
-        return 200, {"status": "ok", "mode": "configuration-preview"}
+        return 200, {"status": "ok", "mode": "rest-sync"}
     if role == "worker":
         if method == "POST" and path == "/jobs":
             try:
@@ -50,14 +49,16 @@ def dispatch(role, settings, method, path, headers, body):
                 prior = db.execute("SELECT group_name FROM jobs WHERE id=?", (job["job_id"],)).fetchone()
                 if prior and prior[0] != job["account_group"]:
                     return 409, {"error": "job_input_conflict"}
-                db.execute("INSERT OR IGNORE INTO jobs VALUES (?, ?)", (job["job_id"], job["account_group"]))
-            return 202, {"job_id": job["job_id"], "state": "queued", "executor_available": False}
+                db.execute(
+                    "INSERT OR IGNORE INTO jobs(id, group_name) VALUES (?, ?)",
+                    (job["job_id"], job["account_group"]),
+                )
+            return 202, job_status(settings, job["job_id"])
         if method == "GET" and url.path.startswith("/jobs/"):
             job_id = url.path.removeprefix("/jobs/")
-            with connect(settings) as db:
-                row = db.execute("SELECT group_name FROM jobs WHERE id=?", (job_id,)).fetchone()
-            if row:
-                return 200, {"job_id": job_id, "state": "queued", "executor_available": False}
+            status = job_status(settings, job_id)
+            if status:
+                return 200, status
         return 404, {"error": "not_found"}
 
     is_source = role == "source"
@@ -87,6 +88,10 @@ def dispatch(role, settings, method, path, headers, body):
             "items": [{"id": "acct-1" if first else "acct-2", "revision": "1", "name": "Demo account"}],
             "next_cursor": "page-two" if first else None,
         }
+    if not is_source and method == "GET" and path == "/v1/contacts":
+        with connect(settings) as db:
+            contacts = [json.loads(row[0]) for row in db.execute("SELECT response FROM writes ORDER BY key")]
+        return 200, {"items": contacts}
     if not is_source and method == "POST" and path == "/v1/contacts":
         key = headers.get("Idempotency-Key", "")
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", key):
@@ -141,7 +146,17 @@ def serve(role):
         do_GET = handle_request
         do_POST = handle_request
 
-    ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8080"))), Handler).serve_forever()
+    stop = Event()
+    worker = None
+    if role == "worker":
+        worker = Thread(target=Executor(settings).work, args=(stop,), name="customer-rest-sync")
+        worker.start()
+    try:
+        ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8080"))), Handler).serve_forever()
+    finally:
+        stop.set()
+        if worker is not None:
+            worker.join()
 
 
 if __name__ == "__main__":

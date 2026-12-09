@@ -1,4 +1,4 @@
-"""Executable configuration contracts for the REST client preview."""
+"""Executable configuration contracts for the REST client."""
 
 import base64
 import importlib.util
@@ -96,14 +96,15 @@ def test_intake_commits_duplicate_identity_and_rejects_conflicts(runtime, config
         body = json.dumps({"job_id": "demo-1", "account_group": group}).encode()
         return runtime.dispatch("worker", configured, "POST", "/jobs", {}, body)
 
-    assert accept("demo") == (202, {"job_id": "demo-1", "state": "queued", "executor_available": False})
+    code, status = accept("demo")
+    assert code == 202 and status["state"] == "queued" and status["executor_available"]
     runtime.initialize(configured)  # a process reopening the same database retains the job
     assert accept("demo")[0] == 202
     assert accept("other")[0] == 409
     with sqlite3.connect(configured.state_db) as db:
-        assert db.execute("SELECT * FROM jobs").fetchall() == [("demo-1", "demo")]
+        assert db.execute("SELECT id, group_name FROM jobs").fetchall() == [("demo-1", "demo")]
     code, status = runtime.dispatch("worker", configured, "GET", "/jobs/demo-1", {}, b"")
-    assert code == 200 and status["state"] == "queued" and not status["executor_available"]
+    assert code == 200 and status["state"] == "queued" and status["executor_available"]
 
 
 @pytest.mark.parametrize("body", [b"[]", b"null", b"{", b"{}", b'{"job_id":"x","account_group":5}'])

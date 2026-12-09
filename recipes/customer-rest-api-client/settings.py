@@ -1,4 +1,4 @@
-"""Validated settings shared by the local stack and the future sync executor."""
+"""Validated settings shared by the local stack and the sync executor."""
 
 import os
 from dataclasses import dataclass, field

@@ -4,10 +4,10 @@ A customer needs to copy account records from a paginated REST API into a CRM.
 The first page works in a proof of concept, but an expired token, a rate limit,
 or a lost response can leave the CRM incomplete or create the same contact twice.
 
-> **Configuration preview.** The local stack validates signed job intake and the
-> OAuth API contracts. Jobs stay queued: the sync executor, retry handling and
-> end-to-end business execution tests are still planned. The recipe remains
-> marked as work in progress.
+> **Work in progress.** The local stack executes a signed, two-page customer
+> sync with durable recovery and bounded retries. Broader business fixtures,
+> failure exercises, troubleshooting evidence and customer handover remain
+> planned before this recipe is marked complete.
 
 ## 1. Problem and architecture
 
@@ -15,7 +15,7 @@ The customer wants a repeatable account sync that reports which records reached
 the CRM and where processing stopped. A webhook starts a bounded sync job.
 An account's stable ID and revision identify the intended CRM write.
 
-| Boundary | Proposed contract |
+| Boundary | Contract |
 |---|---|
 | Trigger | Signed generic HMAC event with a stable `job_id` and a bounded `account_group` |
 | Source | Customer API mock, exposing `GET /v1/customers?group=...&cursor=...` |
@@ -57,8 +57,8 @@ of individual token and API requests inside an accepted job. This keeps an
 API rate limit from restarting the entire sync through webhook retries.
 
 The SQLite store records the job input, state, completed cursor boundary and
-each write's stable key, payload digest, request bytes and result. It stores
-credential references separately from these operation records. Database files
+each write's stable key, immutable request bytes, attempt count and confirmed
+outcome. Credentials and access tokens remain outside these operation records. Database files
 and backups contain customer data and require restricted access and retention.
 
 ### Sequence
@@ -106,10 +106,10 @@ failure or uncertain outcome. It cannot fall through to `completed`.
 ### OAuth2 lifecycle
 
 Use the client-credentials grant for a confidential service client. The
-proposed mock authenticates the client at its fixed token endpoint and accepts
+mock authenticates the client at its fixed token endpoint and accepts
 a form body with `grant_type=client_credentials` and configured scopes.
-Source and target credentials have separate caches keyed by token endpoint,
-client identity and scopes.
+Each client instance has immutable configuration and separate source and target
+token caches. A new configuration creates a new client and cache.
 
 Cache a validated bearer token in memory until its advertised expiry minus
 a safety margin. Require a positive lifetime for caching. Obtain another
@@ -131,7 +131,7 @@ failure. Refreshing credentials does not reset the job deadline.
 
 ### Pagination and progress
 
-The proposed source returns an object containing `items` and `next_cursor`.
+The source returns an object containing `items` and `next_cursor`.
 Each item has a bounded string `id`, an immutable `revision` and validated
 contact fields. A null `next_cursor` ends the scan. An empty page with a new
 cursor can be followed. Missing fields, invalid types and a repeated cursor
@@ -144,8 +144,9 @@ elapsed time. These limits make a looping or expanding response stop with a
 diagnosable outcome.
 
 Validate a whole page before writing its contacts. Save the next cursor only
-after every write on that page has a confirmed outcome. A restart may fetch
-the same page, so completed writes remain identifiable. If a cursor expires,
+after every write on that page has a confirmed outcome. Persist the validated
+page before writing, so a restart resumes those same records without refetching
+a moving page. Completed writes remain identifiable. If a cursor expires,
 record the failure and reconcile the affected run before starting a new one.
 
 The source contract must define stable revisions and cursor behavior during
@@ -165,18 +166,19 @@ covers the request and remains valid.
 HTTP 429 may include `Retry-After`, and that field can express delay seconds
 or an HTTP date. Parse both forms. Use bounded exponential backoff with
 jitter when the value is absent or invalid. Wait at least a valid server
-delay. If that delay exceeds the remaining deadline, stop with a deferred
-or rate-limited outcome instead of retrying early. See
+delay. If that delay exceeds the remaining deadline, stop with a failed, rate-limited outcome instead of retrying early. See
 [RFC 6585 section 4](https://www.rfc-editor.org/rfc/rfc6585) and
 [RFC 9110 section 10.2.3](https://www.rfc-editor.org/rfc/rfc9110).
 
 Before a write, persist a key scoped to the integration, source account ID,
-revision and operation. Persist the exact request bytes and their digest.
+revision and operation, including configured source and target identities and
+scopes. Persist the exact request bytes and reject a changed payload for the
+same key.
 Reuse the same key and bytes across retries and process restarts. A new
 attempt number or renewed token must not change the write key. A changed
 revision represents a new intended operation.
 
-The CRM mock will atomically store the key, payload digest, business change
+The CRM mock atomically stores the key, payload digest, business change
 and response. An identical replay returns its stored result. The same key
 with a different payload returns a conflict. This is an explicit target
 contract, including key scope and retention, that must be confirmed for any
@@ -191,10 +193,13 @@ the stored operation identity and request bytes.
 
 ### Validation plan
 
-The implementation will use synthetic customer records, deterministic
-clocks and injectable sleep and randomness so retry scenarios can run
-without real credentials or long delays. Tests will exercise the actual
-signed trigger through HookScope and the worker.
+Core tests use synthetic customer records, deterministic clocks and injectable
+transport, sleep and randomness. They exercise token expiry, bounded 401/429
+handling, malformed pages, cursor loops, write replay, restart recovery,
+persisted attempt budgets and deadline exhaustion. The Compose smoke test
+exercises a signed trigger through HookScope to confirmed CRM writes. The
+following table also guides the broader business and failure exercises still
+planned for this recipe.
 
 | Scenario | Required evidence |
 |---|---|
@@ -220,10 +225,10 @@ make down RECIPE=customer-rest-api-client
 ```
 
 The smoke probe submits a signed generic trigger through HookScope, waits for
-its durable queued job, authenticates separately to both mock token endpoints,
-reads two source pages and checks CRM write replay and key conflicts. It does
-not run a customer sync. The same probe is a blocking GitHub CI job. A passing
-healthcheck confirms configuration and storage access, not business completion.
+`completed` with two page checkpoints and two confirmed contacts, then checks
+the CRM records. The blocking GitHub CI job repeats this after restarting the
+worker and CRM to verify persisted deduplication. A passing healthcheck confirms
+configuration and storage access; job status confirms business completion.
 
 [Compose](docker-compose.yml) extends the pinned HookScope base and waits for
 healthy dependencies in this order: source and CRM, worker, then HookScope.
@@ -235,9 +240,12 @@ callers. Do not expose it as a public endpoint.
 [Rules](rules.json) forward verified generic events to `http://worker:8080/jobs`.
 The body contains exactly `job_id` and `account_group`, each 1 to 64 ASCII
 letters, digits, underscores or hyphens. Repeating a job ID and identical group
-returns its queued status. A different group returns HTTP 409. Acceptance is
+returns its current stored status. A different group returns HTTP 409. Acceptance is
 committed in SQLite before HTTP 202; database errors return HTTP 503.
-`executor_available: false` explicitly identifies this preview's queued jobs.
+`executor_available: true` identifies the executable worker. Status includes
+`state`, confirmed `pages` and `contacts`, and a safe `error` code. Terminal
+`failed` or `uncertain` jobs require reconciliation; repeating their trigger
+does not silently restart execution.
 
 ### Settings and credentials
 
@@ -265,8 +273,10 @@ They are not production OAuth servers.
 | `REST_TOKEN_MARGIN_SECONDS` | 5; maximum 60 |
 | `REST_IDEMPOTENCY_WINDOW_SECONDS` | 86,400; must exceed the job deadline |
 
-These bounds configure the future executor. This preview validates them but
-does not yet execute its pagination, expiry, deadline or retry policy. Origins
+These bounds govern token requests, API attempts, pagination and retry waits.
+The persisted job deadline and per-page/per-write API attempt counts survive
+restarts. Request timeouts bound connection and response I/O; deployment DNS
+resolution must also be bounded by the platform. Origins
 must contain no user information, path, query or fragment. HTTPS is required
 outside the explicit local HTTP allowlist. Do not put secrets in origins, job
 bodies, logs or command lines. For a real deployment supply secret-managed
@@ -275,7 +285,14 @@ The synthetic bootstrap services must be replaced by the real adapters.
 
 ### State and mock contracts
 
-The named `rest-jobs` volume preserves accepted job IDs and groups. The separate
+The named `rest-jobs` volume preserves job inputs, validated pages, completed
+cursor checkpoints and immutable write operations. Existing configuration-only
+job tables are migrated on startup, retaining queued jobs. A Linux file lock
+serializes executors sharing this local SQLite volume; this is a single-host
+recipe, not a distributed database or multi-host lease. The OS releases the
+lock on process exit. Running jobs resume with their original deadlines,
+configuration identity and retry budgets; changing non-secret configuration
+ends an in-progress job explicitly. The separate
 `rest-contacts` volume preserves mock write keys, exact-byte payload digests and
 stored results. Restarting containers retains them; `make down` removes the
 volumes. They contain synthetic customer data and still need appropriate access
@@ -286,13 +303,13 @@ The source mock accepts `group=demo`, returns `acct-1` then `acct-2` using the
 opaque `page-two` cursor, and rejects other groups or cursors. The CRM mock
 requires `Idempotency-Key`, commits each new key with its payload digest and
 response, returns the stored response for identical bytes, and returns HTTP 409
-for different bytes. These are configuration probes of the agreed mock
-contracts. They do not exercise the future worker's API requests.
+for different bytes. The worker uses these same endpoints during sync.
+Authenticated `GET /v1/contacts` exposes confirmed mock records for verification.
 
 ## Implementation status
 
-Architecture and local configuration are available. Typed sync execution,
-happy-path and failure-mode business tests, troubleshooting evidence and the
-customer handover pack remain to be implemented. Configuration tests and the
-Compose smoke probe validate the preview; documentation checks validate links
-and diagram structure.
+Architecture, local configuration and typed core execution are available.
+Broader happy-path and failure-mode business exercises, troubleshooting evidence
+and the customer handover pack remain to be implemented. Configuration and core
+tests plus the Compose sync probe run in CI; documentation checks validate
+links and diagram structure.
