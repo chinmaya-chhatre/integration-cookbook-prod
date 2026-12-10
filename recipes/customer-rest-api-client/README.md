@@ -5,9 +5,9 @@ The first page works in a proof of concept, but an expired token, a rate limit,
 or a lost response can leave the CRM incomplete or create the same contact twice.
 
 > **Work in progress.** The local stack executes a signed, two-page customer
-> sync with durable recovery and bounded retries. Broader business fixtures,
-> failure exercises, troubleshooting evidence and customer handover remain
-> planned before this recipe is marked complete.
+> sync with durable recovery and bounded retries. Signed business fixtures also
+> verify account pagination and CRM outcomes. Failure exercises, troubleshooting
+> evidence and customer handover remain planned before this recipe is marked complete.
 
 ## 1. Problem and architecture
 
@@ -198,8 +198,8 @@ transport, sleep and randomness. They exercise token expiry, bounded 401/429
 handling, malformed pages, cursor loops, write replay, restart recovery,
 persisted attempt budgets and deadline exhaustion. The Compose smoke test
 exercises a signed trigger through HookScope to confirmed CRM writes. The
-following table also guides the broader business and failure exercises still
-planned for this recipe.
+following table also guides the business fixtures below and the failure exercises
+still planned for this recipe.
 
 | Scenario | Required evidence |
 |---|---|
@@ -306,10 +306,45 @@ response, returns the stored response for identical bytes, and returns HTTP 409
 for different bytes. The worker uses these same endpoints during sync.
 Authenticated `GET /v1/contacts` exposes confirmed mock records for verification.
 
+## 4. Happy-path business tests
+
+Run the signed fixtures with the same HookScope dependency used by CI:
+
+```sh
+make test RECIPE=customer-rest-api-client
+```
+
+[The tests](tests/test_rest_happy_paths.py) sign each fixture's `trigger` with
+`common.fixtures.generic_event`, submit the exact bytes to HookScope, and use
+the recipe's forwarding rule to reach a worker over HTTP. Acceptance leaves a
+queued SQLite job before any source or CRM request. The test then runs the
+normal executor with its HTTP client against local OAuth, source and CRM mocks.
+
+| Synthetic fixture | Expected business outcome |
+|---|---|
+| [Regional accounts](fixtures/regional-accounts.json) | Five exact contact records across three pages, preserving accents, Japanese text, punctuation and revisions |
+| [Empty middle page](fixtures/empty-middle-page.json) | Two contacts and three completed pages, including the empty page's continuation cursor |
+| [Empty account group](fixtures/empty-account-group.json) | Completed job with one page and zero contacts, without acquiring a CRM token |
+
+Fixture cursors include spaces, plus signs, slashes, ampersands and a question
+mark. Tests verify that the source receives each complete cursor as one query
+value. They also verify separate source and CRM credentials and scopes, one
+token exchange per used API, unique write keys, exact persisted payloads,
+confirmed mock CRM IDs and final job counts. The regional fixture gets a second
+signed sync with one changed account revision. Only that revision creates a new
+confirmed write; the other four contacts retain their existing operations.
+
+The JSON files contain public synthetic account data, trigger inputs, source
+pages and independently listed expected contacts. Signatures are generated at
+execution time using the shared demo secret. The tests override the source's
+small `demo` dataset with these pages while retaining the bootstrap token and
+CRM persistence contracts. The Compose probe continues to exercise the shipped
+two-page dataset. These tests run in the full Python 3.11 and 3.12 CI suites.
+
 ## Implementation status
 
-Architecture, local configuration and typed core execution are available.
-Broader happy-path and failure-mode business exercises, troubleshooting evidence
-and the customer handover pack remain to be implemented. Configuration and core
-tests plus the Compose sync probe run in CI; documentation checks validate
-links and diagram structure.
+Architecture, local configuration, typed core execution and signed happy-path
+business tests are available. Failure-mode business exercises, troubleshooting
+evidence and the customer handover pack remain to be implemented. Configuration,
+core and happy-path tests plus the Compose sync probe run in CI; documentation
+checks validate links and diagram structure.

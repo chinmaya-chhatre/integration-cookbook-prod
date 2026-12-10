@@ -1,0 +1,5 @@
+{
+  "trigger": {"job_id": "new_region_2026_12", "account_group": "new_region"},
+  "pages": [{"cursor": null, "response": {"items": [], "next_cursor": null}}],
+  "expected_contacts": []
+}

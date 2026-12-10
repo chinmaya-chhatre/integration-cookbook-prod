@@ -1,0 +1,39 @@
+{
+  "trigger": {"job_id": "regional_accounts_2026_12", "account_group": "regional_accounts"},
+  "pages": [
+    {
+      "cursor": null,
+      "response": {
+        "items": [
+          {"id": "acct-boston-1042", "revision": "2026-12-10T09:15:00Z", "name": "Beacon & Harbor Supplies"},
+          {"id": "acct-montreal-2050", "revision": "rev-17", "name": "Café Renée + Fils"}
+        ],
+        "next_cursor": "snapshot=dec10/page+2 & region=NA"
+      }
+    },
+    {
+      "cursor": "snapshot=dec10/page+2 & region=NA",
+      "response": {
+        "items": [
+          {"id": "acct-tokyo-3100", "revision": "rev-8", "name": "東京サービス"},
+          {"id": "acct-dublin-4200", "revision": "rev-3", "name": "O'Connell \"North\" Ltd."}
+        ],
+        "next_cursor": "snapshot=dec10/page/3?after=4200"
+      }
+    },
+    {
+      "cursor": "snapshot=dec10/page/3?after=4200",
+      "response": {
+        "items": [{"id": "acct-saopaulo-5300", "revision": "rev-12", "name": "São Paulo Comércio"}],
+        "next_cursor": null
+      }
+    }
+  ],
+  "expected_contacts": [
+    {"id": "acct-boston-1042", "revision": "2026-12-10T09:15:00Z", "name": "Beacon & Harbor Supplies"},
+    {"id": "acct-montreal-2050", "revision": "rev-17", "name": "Café Renée + Fils"},
+    {"id": "acct-tokyo-3100", "revision": "rev-8", "name": "東京サービス"},
+    {"id": "acct-dublin-4200", "revision": "rev-3", "name": "O'Connell \"North\" Ltd."},
+    {"id": "acct-saopaulo-5300", "revision": "rev-12", "name": "São Paulo Comércio"}
+  ]
+}

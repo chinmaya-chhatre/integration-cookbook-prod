@@ -1,0 +1,24 @@
+{
+  "trigger": {"job_id": "partner_accounts_2026_12", "account_group": "partner_accounts"},
+  "pages": [
+    {
+      "cursor": null,
+      "response": {
+        "items": [{"id": "partner-101", "revision": "r2", "name": "Northstar Distribution"}],
+        "next_cursor": "partition-empty"
+      }
+    },
+    {"cursor": "partition-empty", "response": {"items": [], "next_cursor": "partition-final"}},
+    {
+      "cursor": "partition-final",
+      "response": {
+        "items": [{"id": "partner-202", "revision": "r5", "name": "Southbank Logistics"}],
+        "next_cursor": null
+      }
+    }
+  ],
+  "expected_contacts": [
+    {"id": "partner-101", "revision": "r2", "name": "Northstar Distribution"},
+    {"id": "partner-202", "revision": "r5", "name": "Southbank Logistics"}
+  ]
+}
