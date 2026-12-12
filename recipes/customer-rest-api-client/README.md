@@ -7,7 +7,7 @@ or a lost response can leave the CRM incomplete or create the same contact twice
 > **Work in progress.** The local stack executes a signed, two-page customer
 > sync with durable recovery and bounded retries. Signed business fixtures also
 > verify account pagination, CRM outcomes and failure recovery. Troubleshooting
-> evidence and customer handover remain planned before this recipe is marked complete.
+> guidance is available. Customer handover remains planned before this recipe is marked complete.
 
 ## 1. Problem and architecture
 
@@ -372,10 +372,154 @@ trigger again returns the stored outcome and does not restart the job.
 These tests use synthetic data and injected failures. They run in the full
 Python 3.11 and 3.12 CI suites with the pinned HookScope dependency.
 
+## 6. Troubleshooting
+
+Start with the same job ID at each boundary. A successful HookScope forward to
+the worker confirms acceptance. Check the worker's job status to establish
+whether the source pages and CRM writes completed.
+
+### Capture, acceptance and completion
+
+From the repository root, set the recipe file and inspect the local services:
+
+```sh
+export HOOKSCOPE_RULES_FILE=./recipes/customer-rest-api-client/rules.json
+docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml ps
+docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml logs --tail=100 hookscope worker source crm
+```
+
+For a job ID returned by the worker, query its status from inside the private
+worker container. Replace the synthetic ID below with the ID being investigated:
+
+```sh
+docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml exec -T worker python - <<'PY'
+import json
+import urllib.request
+
+job_id = "troubleshoot_demo"
+with urllib.request.urlopen("http://localhost:8080/jobs/" + job_id, timeout=5) as response:
+    print(json.dumps(json.load(response), sort_keys=True))
+PY
+```
+
+Use HookScope's authenticated dashboard or forward-history API to inspect the
+captured event and the worker's HTTP result. The HookScope event ID and the
+payload's `job_id` are separate identifiers. Health checks only prove that the
+service can open its database. Likewise, `executor_available: true` reports
+the runtime's configured capability. Neither proves a particular job completed.
+
+| Symptom | Likely cause | How to check | Fix |
+|---|---|---|---|
+| Trigger rejected with HTTP 401 | Wrong generic signing secret or changed body bytes | Inspect the capture's verification and compare the sender's exact bytes with its signing input | Sign the transmitted bytes with the configured secret. Generate a fresh valid request after correcting the sender |
+| HookScope captured the trigger, but worker has no job | Forward failed, rule did not select the event, or invalid worker input | Inspect the capture's matched rules, worker forward and error. A worker 400 indicates invalid input | Use the rule's private worker URL and a JSON object containing only a valid `job_id` and `account_group`, each 1–64 ASCII letters, digits, underscores or hyphens |
+| Worker returns HTTP 409 | A job ID was reused for another group | Compare the original job's input with the submitted group | Keep the original ID for retries of identical input. Assign a distinct ID to a distinct sync request |
+| Worker returns HTTP 503 `storage_unavailable` | Database unavailable, unwritable or busy beyond its timeout | Check volume access, disk capacity and container logs | Restore access to the existing volume and retry acceptance with the same input and ID |
+| Job stays `queued` or `running` | Execution loop stopped, another executor holds the file lock, or an HTTP request is still bounded by its timeout | Inspect worker health, process/container state and successive status reads. Compare database counts below | Restore the worker with its existing volume. Run one executor per shared local volume. Pending/running jobs resume subject to their original deadline and budgets |
+| `token_rejected` or `token_attempts_exhausted` | Wrong client identity/scope, unavailable token endpoint or exhausted token retries | Check source and CRM credentials independently, endpoint reachability and the sanitized job error | Correct the affected credentials or endpoint. Reconcile the terminal job before starting a new bounded job |
+| API 401 followed by failure | Renewed token was rejected, or the target uses an incompatible authentication contract | Check which API failed and its token endpoint's client/scope contract | Correct that API's credentials or adapter. Each request permits one token renewal within its attempt budget |
+| API 429 or 500, slow progress | Rate limiting or transient target outage | Observe job progress and upstream status. Check `Retry-After`, request timeout, job deadline and remaining attempts | Let bounded retries proceed. Restore the endpoint before the deadline. Avoid overlapping new jobs as a rate-limit workaround |
+| `api_rejected` | Permanent API rejection, such as an unsupported group, schema or permission | Read the sanitized error and last confirmed page/contact counts. Check source/target API contract without sharing credentials or payloads | Correct the group, schema or permission. Reconcile any unconfirmed write before creating another job |
+| `cursor_repeated`, `invalid_page`, `invalid_record` or `duplicate_page_record` | Invalid pagination or source records | Compare the adapter contract with the failing source page. The persisted page may contain customer data | Correct the source adapter and validate its fixtures. Preserve checkpoints and confirmed writes |
+| `operation_payload_conflict` or target HTTP 409 | Same intended operation/key now has different bytes, or a target key conflict | Compare the retained operation digest with the target's stored result through an authorized support path | Preserve the original bytes and key. Resolve revision/identity semantics with the API owner before another write |
+| `deadline_exhausted`, `page_limit_exceeded` or `write_attempts_exhausted` | Configured bounds reached | Check the job's counts and retained configuration and deadline | Choose suitable bounds for a new job after reconciliation. Restarting the old job does not grant a fresh budget |
+| `configuration_changed` | A running job was reopened with a changed non-secret configuration identity | Compare source/target origins, client identities, scopes and execution bounds | Restore the intended configuration for other resumable jobs and reconcile this terminal job before a new run |
+| `uncertain` or `write_result_unconfirmed` | A write was sent without a confirmed result, or the response was ambiguous | Inspect confirmed operations and unconfirmed sent operations below. Query the target by its agreed key contract | Reconcile with the target. Repeating the terminal trigger returns its stored result and does not restart it |
+| `idempotency_window_expired` | The target's deduplication guarantee no longer covers the original write | Check the first-send time against the agreed target retention window | Resolve whether the effect exists at the target before choosing a new operation. Keep the original evidence |
+
+### Observed output and business metrics
+
+The Compose smoke check prints the following line after signed intake, two
+source pages, two confirmed CRM contacts, and authenticated source/CRM reads.
+It has also passed after restarting the worker and CRM with their volumes retained:
+
+```text
+Sync verified: signed intake completed, two pages and two confirmed contacts
+```
+
+Run it against an isolated local demonstration stack:
+
+```sh
+docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml exec -T worker python smoke.py
+```
+
+The probe creates a new synthetic job ID on each run. It is an active sync check
+and uses the shipped `demo` group. The runtime intentionally suppresses HTTP
+access logs and does not emit per-job success messages. The smoke line is
+validation output. Inspect the job API and database counters for business progress.
+
+These JSON status responses were observed using the normal executor and local
+HTTP source/CRM mocks with separate temporary databases. The first job used
+`account_group=demo`. The second used the unsupported group `unknown`:
+
+```json
+{"contacts": 2, "error": null, "executor_available": true, "job_id": "troubleshoot_demo", "pages": 2, "state": "completed"}
+{"contacts": 0, "error": "api_rejected", "executor_available": true, "job_id": "troubleshoot_invalid", "pages": 0, "state": "failed"}
+```
+
+Both intake responses initially reported HTTP 202 and `state=queued`, with
+zero pages and contacts. The completed outcome came from the executor's later
+work. The unsupported group stopped at the source with zero CRM contacts.
+
+Read aggregated counters without exporting stored payloads:
+
+```sh
+docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml exec -T worker python - <<'PY'
+import os
+import sqlite3
+
+path = os.environ["REST_STATE_DB"]
+with sqlite3.connect("file:" + path + "?mode=ro", uri=True) as db:
+    print("jobs_by_state", db.execute(
+        "SELECT state, COUNT(*) FROM jobs GROUP BY state ORDER BY state"
+    ).fetchall())
+    print("operations", db.execute(
+        "SELECT COALESCE(SUM(done), 0), "
+        "COALESCE(SUM(CASE WHEN sent_at IS NOT NULL AND done=0 THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(attempts), 0) FROM operations"
+    ).fetchone())
+PY
+```
+
+For the two observed jobs above, these queries returned:
+
+```text
+jobs_by_state [('completed', 1), ('failed', 1)]
+operations (2, 0, 2)
+```
+
+The operation tuple means confirmed operations, sent-but-unconfirmed operations,
+and total persisted write attempts. These are database-derived business
+metrics. They count operations across retained jobs, so a repeated sync sharing
+the same revision can add a completed job without adding another operation.
+The runtime supplies no Prometheus exporter for these counters. HookScope
+transport metrics and successful forwards measure capture/delivery to the worker
+and cannot establish CRM completion.
+
+### Recovery and evidence handling
+
+Restarting the worker with the existing `rest-jobs` volume lets queued/running
+jobs resume. Preserve `rest-contacts` too when exercising the mock's deduplication
+behavior. The executor reuses persisted pages, immutable request bytes and keys.
+It retains the original job deadline and attempt budgets. A terminal
+`failed`, `uncertain` or `completed` job does not run again when its trigger
+is repeated.
+
+Before starting a replacement job, reconcile the old job's confirmed and
+unconfirmed operations with the target API owner. A new job can share the same
+retained operations for identical record revisions. Changing record identity,
+configuration identity or revision may create a new operation. Confirm the
+business effect and the target's key retention guarantee first.
+
+Collect the job ID, capture ID, sanitized error, counts, relevant timestamps,
+configuration names and target confirmation identifiers through an approved
+support channel. Keep tokens, client secrets, authorization headers, full
+customer pages and SQLite files out of shared logs. Protect authorized database
+snapshots. `make down` removes the local volumes and their recovery evidence.
+
 ## Implementation status
 
 Architecture, local configuration, typed core execution, signed happy-path tests
-and failure-mode business exercises are available. Troubleshooting evidence and
-the customer handover pack remain to be implemented. Configuration, core and
+failure-mode business exercises and troubleshooting guidance are available.
+The customer handover pack remains to be implemented. Configuration, core and
 business tests plus the Compose sync probe run in CI. Documentation checks
 validate links and diagram structure.
