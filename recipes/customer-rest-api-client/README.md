@@ -6,7 +6,7 @@ or a lost response can leave the CRM incomplete or create the same contact twice
 
 > **Work in progress.** The local stack executes a signed, two-page customer
 > sync with durable recovery and bounded retries. Signed business fixtures also
-> verify account pagination and CRM outcomes. Failure exercises, troubleshooting
+> verify account pagination, CRM outcomes and failure recovery. Troubleshooting
 > evidence and customer handover remain planned before this recipe is marked complete.
 
 ## 1. Problem and architecture
@@ -341,10 +341,41 @@ small `demo` dataset with these pages while retaining the bootstrap token and
 CRM persistence contracts. The Compose probe continues to exercise the shipped
 two-page dataset. These tests run in the full Python 3.11 and 3.12 CI suites.
 
+## 5. Failure and recovery tests
+
+Run the same recipe test command above. [Failure tests](tests/test_rest_failures.py)
+use the signed trigger, normal executor and local HTTP source, OAuth and CRM
+services from the business fixtures.
+
+| Exercise | Checked outcome |
+|---|---|
+| Target 429 or 500 followed by recovery | Backoff is observed and the retried write uses identical bytes and key, producing five confirmed contacts |
+| Repeated signed trigger before and after completion | One durable job and five writes |
+| Later trigger submitted before an earlier trigger for the same record revisions | Two completed jobs share the same five recorded write operations |
+| Worker exits after the CRM commits but before confirmation is saved | A new executor replays the persisted page and key, preserves the original deadline and creates five effects from six POSTs |
+| Target outage on the second page, followed by worker restart | The confirmed first page stays checkpointed and the unconfirmed write is retried with identical bytes and key |
+| Repeated cursor or invalid record on the second page | Processing stops with only the first page's two confirmed contacts |
+| Permanent target rejection or exhausted retry budget | Job reports its terminal error and confirmed progress without claiming completion |
+| Tampered signed trigger | Signature rejection prevents worker, source, OAuth and CRM calls |
+
+The interruption tests raise `SystemExit` at the HTTP boundary or during
+backoff, then construct a new executor using the same SQLite database. They
+exercise persisted recovery state without killing an operating-system process.
+The outage recovery stays within the job's original deadline and remaining
+attempt budget. The CRM mock retains its idempotency records throughout.
+
+Out-of-order trigger labels use identical immutable source revisions. Ordering
+different business revisions requires a customer-specific source and target
+contract. Jobs marked `uncertain` stop for reconciliation. Sending their
+trigger again returns the stored outcome and does not restart the job.
+
+These tests use synthetic data and injected failures. They run in the full
+Python 3.11 and 3.12 CI suites with the pinned HookScope dependency.
+
 ## Implementation status
 
-Architecture, local configuration, typed core execution and signed happy-path
-business tests are available. Failure-mode business exercises, troubleshooting
-evidence and the customer handover pack remain to be implemented. Configuration,
-core and happy-path tests plus the Compose sync probe run in CI; documentation
-checks validate links and diagram structure.
+Architecture, local configuration, typed core execution, signed happy-path tests
+and failure-mode business exercises are available. Troubleshooting evidence and
+the customer handover pack remain to be implemented. Configuration, core and
+business tests plus the Compose sync probe run in CI. Documentation checks
+validate links and diagram structure.
