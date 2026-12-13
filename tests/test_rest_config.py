@@ -11,6 +11,8 @@ from urllib.parse import urlencode
 import pytest
 import yaml
 
+from scripts.list_recipes import recipes
+
 ROOT = Path(__file__).resolve().parents[1]
 RECIPE = ROOT / "recipes" / "customer-rest-api-client"
 
@@ -181,4 +183,4 @@ def test_rules_and_stack_keep_private_services_durable_and_pinned():
     assert base["services"]["hookscope"]["build"]["context"].endswith(
         "#b4e012c304ea69ca29fd544ab0ab2864e5cf11f6"
     )
-    assert (RECIPE / ".wip").exists()
+    assert RECIPE.name in recipes(ROOT)

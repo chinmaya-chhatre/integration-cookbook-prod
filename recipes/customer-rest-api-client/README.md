@@ -4,11 +4,6 @@ A customer needs to copy account records from a paginated REST API into a CRM.
 The first page works in a proof of concept, but an expired token, a rate limit,
 or a lost response can leave the CRM incomplete or create the same contact twice.
 
-> **Work in progress.** The local stack executes a signed, two-page customer
-> sync with durable recovery and bounded retries. Signed business fixtures also
-> verify account pagination, CRM outcomes and failure recovery. Troubleshooting
-> guidance is available. Customer handover remains planned before this recipe is marked complete.
-
 ## 1. Problem and architecture
 
 The customer wants a repeatable account sync that reports which records reached
@@ -516,10 +511,7 @@ support channel. Keep tokens, client secrets, authorization headers, full
 customer pages and SQLite files out of shared logs. Protect authorized database
 snapshots. `make down` removes the local volumes and their recovery evidence.
 
-## Implementation status
+## 7. Customer pack
 
-Architecture, local configuration, typed core execution, signed happy-path tests
-failure-mode business exercises and troubleshooting guidance are available.
-The customer handover pack remains to be implemented. Configuration, core and
-business tests plus the Compose sync probe run in CI. Documentation checks
-validate links and diagram structure.
+Use the [customer pack](CUSTOMER-PACK.md) to confirm API contracts, agree on
+pilot evidence, and assign go-live and recovery responsibilities.
