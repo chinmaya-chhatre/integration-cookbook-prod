@@ -1,0 +1,194 @@
+# bulk-csv-import
+
+A customer needs to load a CSV export into a CRM without losing the successful
+rows when a few records are invalid or the target becomes rate limited.
+An interrupted run needs to resume from durable row outcomes and produce a
+report that accounts for every input record.
+
+## 1. Problem and architecture
+
+This page defines the recipe's design. Runtime configuration, importer code
+and execution tests are still being built.
+
+The source is an immutable UTF-8 CSV file registered in a private import
+directory. A signed generic HMAC webhook references that file by an opaque
+upload ID. The target is a local CRM mock with an explicit idempotency
+contract. A customer deployment needs adapters for its upload process,
+record mapping and target API.
+
+| Boundary | Contract |
+|---|---|
+| Input | Header with `external_id,name,email,revision` and one logical CSV record per customer |
+| Trigger | Stable `job_id`, registered `upload_id` and named mapping version |
+| File identity | SHA-256 of exact file bytes, retained with the upload |
+| Repeated trigger | Same job ID, file digest and mapping returns the stored job |
+| Conflicting trigger | Same job ID with different input or mapping returns a conflict |
+| Target write | Contact request with a stable key and immutable bytes |
+| Acceptance | Importer acknowledges only after durable job registration |
+| Completion | Every staged row has a terminal outcome and the final report is committed |
+
+HookScope verifies the trigger signature, captures the event and forwards the
+reference to the importer. Its capture acknowledgement confirms receipt.
+The importer's HTTP 202 confirms registration. The job status and report
+supply the eventual import result. Keep the importer behind private ingress
+or authenticate it independently.
+
+### Architecture
+
+```mermaid
+flowchart TD
+    Upload["Private registered CSV"] -->|Immutable bytes and digest| Stage["CSV staging"]
+    Trigger["Signed import request"] --> Capture["HookScope"]
+    Capture -->|Upload and job references| Intake["Importer intake"]
+    Intake --> State["SQLite job and row store"]
+    Intake --> Stage
+    Stage -->|Validated rows and row errors| State
+    State --> Executor["Import executor"]
+    Executor -->|Bounded batches and stable write keys| CRM["CRM mock"]
+    CRM -->|Confirmed result or retry decision| Executor
+    Executor -->|Persist outcome before advancing| State
+    State --> Report["Partial-failure report"]
+```
+
+The trigger carries references, so the CSV remains outside webhook capture
+and forwarding history. Resolve upload IDs through a registry owned by the
+service. Reject arbitrary paths and URLs supplied by a caller. Restrict
+file and database access, bound retained storage and apply an agreed retention
+period to uploads, staged rows, operation payloads and reports.
+
+### Input validation and staging
+
+Use a CSV parser that handles quoting, embedded commas and quoted newlines.
+Identify rows by logical record ordinal after the header. A quoted newline
+does not create a second record. Require the exact documented header and
+reject duplicate headers, malformed CSV and invalid UTF-8 before target
+writes begin. Bound file bytes, records, columns and field lengths.
+
+Stage the complete bounded file before executing writes. Recompute its
+digest while staging and compare it with the registered digest. Commit the
+staged input and validation results before marking the job ready to execute.
+An incomplete staging transaction can be discarded and rebuilt from the
+retained immutable upload.
+
+For each row require a nonempty external ID, name, email and revision, with
+documented field validation. Record row-level validation errors in the report
+and continue with valid rows. Repeated external IDs within one file are
+validation errors for all occurrences, avoiding an ambiguous choice of winner.
+Structural file errors fail the job before any writes.
+
+The customer must define what a revision means and whether imports may
+overwrite newer CRM data. The target adapter must enforce that policy.
+A successful import alone cannot establish that an export was a consistent
+snapshot of a changing source system.
+
+### Sequence
+
+```mermaid
+sequenceDiagram
+    participant H as HookScope
+    participant I as Importer
+    participant D as SQLite state
+    participant C as CRM mock
+    H->>I: Forward job ID and upload reference
+    I->>D: Register immutable job identity
+    D-->>I: Stored job
+    I-->>H: HTTP 202 and job status
+    I->>I: Parse and verify the bounded CSV
+    I->>D: Commit staged rows and validation errors
+    loop Each bounded batch of eligible rows
+        I->>D: Claim work and persist write intent
+        I->>C: Contact request with stable key and bytes
+        alt Confirmed success
+            C-->>I: Contact confirmation
+            I->>D: Commit successful row outcome
+        else Target rate limited
+            C-->>I: HTTP 429 and optional Retry-After
+            I->>D: Persist next eligible time and attempt count
+        else Write outcome unknown
+            I->>D: Record uncertain row and block unsafe progress
+        end
+    end
+    I->>D: Commit report after terminal row outcomes
+```
+
+### Durable resume and idempotency
+
+Persist job identity, mapping and target configuration identity, row ordinal,
+validation result, exact write bytes, write key, attempt count, next eligible
+time and target confirmation. A row state is `invalid`, `pending`,
+`succeeded`, `rejected` or `uncertain`. Batch membership is scheduling
+information. It cannot substitute for a per-row outcome.
+
+Derive the write key from the integration and target identities, external ID,
+revision and operation. Persist the key and payload before sending. Retain
+that key and the exact payload across retries, batch-size changes and process
+restarts. Reuse of a key with changed bytes is a conflict.
+
+The mock must commit the key, payload digest, contact change and response
+atomically. An identical replay returns the stored response. A real target
+needs an equivalent contract with a known key retention window. If a response
+is lost after a possible commit, replay only while that window still covers
+the operation. Otherwise mark the row uncertain and block automatic resume
+until an operator reconciles the target result.
+
+Lease one job to one executor at a time. Persist row outcomes before updating
+batch progress. After a crash, recover an expired lease and select unresolved
+rows from durable state. Successful and invalid rows keep their outcomes.
+Resume requires the same file digest and mapping. It preserves attempts and
+the original execution deadline. A changed file or mapping starts a new job
+after the customer has reconciled any earlier target effects.
+
+### Rate-aware batching
+
+Process a configurable bounded number of rows per batch, with bounded
+concurrency and request timeouts. The initial target contract uses individual
+contact requests inside each batch. This gives every row its own confirmation.
+
+On HTTP 429, persist the retry time and pause further requests to that target.
+Honor a valid `Retry-After` delay expressed as seconds or an HTTP date.
+Otherwise use bounded exponential backoff with jitter. Retry transient network
+and selected 5xx failures only within the operation's persisted attempt budget
+and the job deadline. A valid delay beyond the remaining deadline ends with
+an explicit unresolved outcome. Authentication failures stop the job for
+configuration repair. Permanent row rejection is reported per row while
+other valid rows can continue.
+
+HookScope retries delivery of the job reference when intake fails. Once the
+job is registered, the importer owns row retries and rate limiting. Repeated
+trigger delivery cannot restart the import or reset its budgets.
+
+### Report and completion
+
+Expose job states `queued`, `running`, `blocked`, `completed`,
+`completed_with_errors` and `failed`. A blocked job has unresolved writes
+that require reconciliation. Structural input failures and unrecoverable
+execution failures remain visible with their reason and retained progress.
+
+The report includes the job ID, file digest, mapping version, logical row
+ordinal, external ID, status, attempt count, sanitized error code and any
+target confirmation ID. Do not echo full input rows, email addresses,
+credentials or target response bodies into error messages.
+
+For every staged record the report accounts for exactly one row. Its totals
+reconcile input rows with succeeded, invalid, rejected, pending and uncertain
+counts. Publish `completed` only when every row succeeded.
+Publish `completed_with_errors` when all rows are terminal and at least one
+is invalid or permanently rejected. Pending or uncertain rows prevent either
+completion state. Produce a durable progress report for blocked or failed jobs.
+
+### Validation plan
+
+| Scenario | Required evidence |
+|---|---|
+| Valid CSV with quoted commas and newlines | Correct logical row ordinals and one confirmed contact per valid record |
+| Mixed valid and invalid records | Successful rows retained and a complete partial-failure report |
+| Duplicate external IDs | All conflicting occurrences reported before writes |
+| Malformed file or changed digest | Failed job with zero target writes |
+| HTTP 429 during a batch | Persisted delay, bounded requests and unchanged row identities |
+| Permanent row rejection | Other valid rows continue and totals reconcile |
+| Target commits but response is lost | Identical key and bytes yield one contact change |
+| Crash after target commit or between batches | Resume skips confirmed rows and reconciles unresolved writes |
+| Concurrent executors or repeated triggers | One lease owner and one durable job |
+| Changed file, mapping or payload for the same identity | Conflict without silently replacing prior work |
+| Expired target deduplication window | Visible uncertain row and operator reconciliation |
+| Exhausted retry budget or deadline | Retained progress and an explicit failure report |

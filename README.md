@@ -39,7 +39,7 @@ receiver that verifies signatures, retries deliveries and lets you replay events
 | R6 | [**webhook-to-queue-on-aws**](recipes/webhook-to-queue-on-aws) | Queue-confirmed acknowledgement and idempotent background processing, with LocalStack recovery checks and a customer handover pack |
 | R7 | [**slack-slash-command-bot**](recipes/slack-slash-command-bot) | Respect Slack's three-second rule with delayed responses |
 | R8 | [**customer-rest-api-client**](recipes/customer-rest-api-client) | OAuth2 client credentials, pagination, 429 backoff and idempotency keys |
-| R9 | **bulk-csv-import** | Load large files with a partial-failure report and resumable runs |
+| R9 | [**bulk-csv-import**](recipes/bulk-csv-import) | Load large files with a partial-failure report and resumable runs |
 | R10 | **trace-an-integration** | Follow one event end to end with correlation ids, a dashboard and a runbook |
 
 ## What every recipe contains
