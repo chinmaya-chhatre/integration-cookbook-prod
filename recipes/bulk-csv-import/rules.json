@@ -1,0 +1,14 @@
+{
+  "rules": [
+    {
+      "name": "csv-import",
+      "source": "generic",
+      "target_url": "http://importer:8080/jobs",
+      "retry": {
+        "attempts": 4,
+        "backoff_seconds": 1,
+        "max_backoff_seconds": 30
+      }
+    }
+  ]
+}

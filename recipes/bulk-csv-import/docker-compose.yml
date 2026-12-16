@@ -1,0 +1,44 @@
+# Merge after docker-compose.base.yml from the repository root.
+x-csv-service: &csv-service
+  build:
+    context: .
+    dockerfile: recipes/bulk-csv-import/Dockerfile
+  env_file: ./recipes/bulk-csv-import/recipe.env
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+    interval: 3s
+    timeout: 2s
+    retries: 15
+
+services:
+  importer:
+    <<: *csv-service
+    command: ["python", "bootstrap.py", "importer"]
+    volumes:
+      - csv-jobs:/data
+      - csv-uploads:/uploads:ro
+    depends_on:
+      crm:
+        condition: service_healthy
+  crm:
+    <<: *csv-service
+    command: ["python", "bootstrap.py", "crm"]
+    volumes:
+      - csv-contacts:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz')"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+  hookscope:
+    environment:
+      HOOKSCOPE_ADMIN_PASSWORD: cookbook-csv-admin
+      HOOKSCOPE_SECRET_GENERIC: cookbook-csv-trigger-secret
+    depends_on:
+      importer:
+        condition: service_healthy
+
+volumes:
+  csv-jobs:
+  csv-uploads:
+  csv-contacts:

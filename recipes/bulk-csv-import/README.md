@@ -7,8 +7,8 @@ report that accounts for every input record.
 
 ## 1. Problem and architecture
 
-This page defines the recipe's design. Runtime configuration, importer code
-and execution tests are still being built.
+This page defines the recipe's design and configuration. Import execution
+and end-to-end tests are still being built.
 
 The source is an immutable UTF-8 CSV file registered in a private import
 directory. A signed generic HMAC webhook references that file by an opaque
@@ -192,3 +192,44 @@ completion state. Produce a durable progress report for blocked or failed jobs.
 | Changed file, mapping or payload for the same identity | Conflict without silently replacing prior work |
 | Expired target deduplication window | Visible uncertain row and operator reconciliation |
 | Exhausted retry budget or deadline | Retained progress and an explicit failure report |
+
+## 2. Configuration
+
+From the repository root, run `make up RECIPE=bulk-csv-import` to validate
+settings and start the configuration scaffold. Its health response includes
+`executor_available: false`. Intake and CRM writes return HTTP 503 until
+the execution runtime is available. The recipe remains marked as work in progress.
+
+The Compose stack extends the pinned HookScope base. The importer and CRM
+have private service ports. The importer mounts registered uploads read-only,
+and job state and CRM state have separate persistent volumes. Provision the
+upload volume through a trusted registration process that records immutable
+files and their digests. Caller-supplied paths and URLs are outside the trigger contract.
+
+`recipe.env` contains local demonstration values. Replace the target token,
+trigger secret and admin password before customer use. Settings validate on
+startup. The target origin uses HTTPS unless `CSV_ALLOW_LOCAL_HTTP=true`
+explicitly allows the local CRM, localhost or loopback.
+
+| Setting | Default | Bound or purpose |
+|---|---|---|
+| `CSV_UPLOAD_DIR` | `/uploads` | Absolute registered upload directory |
+| `CSV_STATE_DB` | `/data/imports.sqlite3` | Absolute state path outside uploads |
+| `CSV_TARGET_ORIGIN` | `http://crm:9000` | Origin without credentials, path, query or fragment |
+| `CSV_TARGET_TOKEN` | Demo token | Required and omitted from settings representation |
+| `CSV_MAPPING_VERSION` | `contacts-v1` | Stable named mapping identity, up to 64 characters |
+| `CSV_MAX_FILE_BYTES` | 10485760 | 1 to 104857600 bytes |
+| `CSV_MAX_ROWS` | 10000 | 1 to 100000 logical records |
+| `CSV_MAX_FIELD_CHARS` | 4096 | 1 to 65536 characters per field |
+| `CSV_BATCH_SIZE` | 50 | 1 to 1000, within the row limit |
+| `CSV_CONCURRENCY` | 1 | 1 to 16, within the batch size |
+| `CSV_MAX_ATTEMPTS` | 4 | 1 to 10 attempts per operation |
+| `CSV_REQUEST_TIMEOUT_SECONDS` | 10 | 1 to 60 seconds, below the lease |
+| `CSV_LEASE_SECONDS` | 30 | 1 to 300 seconds, below the job deadline |
+| `CSV_JOB_TIMEOUT_SECONDS` | 3600 | 1 to 86400 seconds, below the idempotency window |
+| `CSV_IDEMPOTENCY_WINDOW_SECONDS` | 86400 | 1 to 604800 seconds |
+
+The input schema is fixed at four columns. Configure file, row and field
+limits together to fit available disk and memory. The execution runtime will
+apply these budgets while staging and importing. Changing a mapping or target
+requires a new job identity after reconciliation of earlier target effects.

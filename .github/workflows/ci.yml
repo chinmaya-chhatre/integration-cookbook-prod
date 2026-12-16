@@ -220,3 +220,35 @@ jobs:
       - name: Stop REST customer sync stack
         if: always()
         run: docker compose -f docker-compose.base.yml -f recipes/customer-rest-api-client/docker-compose.yml down -v
+
+  csv-config-stack:
+    name: CSV configuration stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HOOKSCOPE_RULES_FILE: ./recipes/bulk-csv-import/rules.json
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start pinned CSV configuration scaffold
+        run: docker compose -f docker-compose.base.yml -f recipes/bulk-csv-import/docker-compose.yml up --build --wait -d
+      - name: Require configured services and unavailable intake
+        run: |
+          docker compose -f docker-compose.base.yml -f recipes/bulk-csv-import/docker-compose.yml exec -T importer python - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+          for origin in ("http://localhost:8080", "http://crm:9000"):
+              with urllib.request.urlopen(origin + "/healthz") as response:
+                  assert json.load(response) == {"status": "configured", "executor_available": False}
+          request = urllib.request.Request("http://localhost:8080/jobs", data=b"{}", method="POST")
+          try:
+              urllib.request.urlopen(request)
+          except urllib.error.HTTPError as error:
+              assert error.code == 503
+              assert json.load(error) == {"error": "import_runtime_unavailable"}
+          else:
+              raise AssertionError("Configuration scaffold accepted an import")
+          PY
+      - name: Stop CSV configuration scaffold
+        if: always()
+        run: docker compose -f docker-compose.base.yml -f recipes/bulk-csv-import/docker-compose.yml down -v
