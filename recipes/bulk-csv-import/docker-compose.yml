@@ -11,6 +11,14 @@ x-csv-service: &csv-service
     retries: 15
 
 services:
+  upload:
+    <<: *csv-service
+    profiles: ["tools"]
+    command: ["python", "register_upload.py", "sample", "/app/sample.csv"]
+    volumes:
+      - csv-uploads:/uploads
+    healthcheck:
+      disable: true
   importer:
     <<: *csv-service
     command: ["python", "bootstrap.py", "importer"]

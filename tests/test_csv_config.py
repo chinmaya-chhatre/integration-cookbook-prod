@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -95,9 +96,14 @@ def test_private_durable_stack_and_retry_rules():
     assert (RECIPE / ".wip").exists()
 
 
-def test_configuration_scaffold_cannot_acknowledge_an_import(monkeypatch):
+def test_runtime_requires_valid_intake(configured, monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(RECIPE))
     runtime = load("csv_config_bootstrap", "bootstrap.py")
-    assert runtime.dispatch("GET", "/healthz") == (200, {"status": "configured", "executor_available": False})
-    assert runtime.dispatch("POST", "/jobs") == (503, {"error": "import_runtime_unavailable"})
-    assert runtime.dispatch("POST", "/v1/contacts")[0] == 503
+    service = runtime.Importer(replace(configured, state_db=tmp_path / "state.db"))
+    assert runtime.dispatch(service, "GET", "/healthz") == (
+        200,
+        {"status": "ready", "executor_available": True},
+    )
+    with pytest.raises(runtime.ImportProblem, match="invalid_trigger"):
+        runtime.dispatch(service, "POST", "/jobs", b"{}")
+    assert runtime.dispatch(service, "POST", "/v1/contacts")[0] == 404

@@ -7,8 +7,10 @@ report that accounts for every input record.
 
 ## 1. Problem and architecture
 
-This page defines the recipe's design and configuration. Import execution
-and end-to-end tests are still being built.
+The importer stages bounded CSV input, persists row outcomes in SQLite and
+executes idempotent contact writes. The local CRM enforces monotonically
+increasing positive integer revisions. Broader provider fixtures, failure
+scenarios and the customer handoff pack are still being built.
 
 The source is an immutable UTF-8 CSV file registered in a private import
 directory. A signed generic HMAC webhook references that file by an opaque
@@ -195,10 +197,21 @@ completion state. Produce a durable progress report for blocked or failed jobs.
 
 ## 2. Configuration
 
-From the repository root, run `make up RECIPE=bulk-csv-import` to validate
-settings and start the configuration scaffold. Its health response includes
-`executor_available: false`. Intake and CRM writes return HTTP 503 until
-the execution runtime is available. The recipe remains marked as work in progress.
+From the repository root, provision the sample upload, then start the services.
+The upload command writes only to the private upload volume. Reusing its upload
+ID fails instead of replacing existing bytes.
+
+```bash
+export HOOKSCOPE_RULES_FILE=./recipes/bulk-csv-import/rules.json
+docker compose -f docker-compose.base.yml -f recipes/bulk-csv-import/docker-compose.yml run --build --rm upload
+make up RECIPE=bulk-csv-import
+docker compose -f docker-compose.base.yml -f recipes/bulk-csv-import/docker-compose.yml exec -T importer python smoke.py
+```
+
+The smoke script signs a trigger through HookScope, waits for a completed
+report and requires two contact confirmations. Run it again after restarting
+the importer and CRM to check the retained result. Health reports
+`executor_available: true` on the importer. The recipe remains work in progress.
 
 The Compose stack extends the pinned HookScope base. The importer and CRM
 have private service ports. The importer mounts registered uploads read-only,
@@ -230,6 +243,50 @@ explicitly allows the local CRM, localhost or loopback.
 | `CSV_IDEMPOTENCY_WINDOW_SECONDS` | 86400 | 1 to 604800 seconds |
 
 The input schema is fixed at four columns. Configure file, row and field
-limits together to fit available disk and memory. The execution runtime will
-apply these budgets while staging and importing. Changing a mapping or target
+limits together to fit available disk and memory. The runtime applies these
+budgets while staging and importing. It sends one request at a time per executor,
+which stays within the configured concurrency ceiling. Changing a mapping or target
 requires a new job identity after reconciliation of earlier target effects.
+
+## 3. Core runtime
+
+Trusted upload provisioning writes `UPLOAD_ID.csv` and `UPLOAD_ID.json` containing
+the SHA-256 digest. To register a customer file, run
+`python register_upload.py UPLOAD_ID SOURCE_FILE` from a trusted environment with
+the upload volume mounted for writing. HTTP callers cannot register files.
+The importer opens only regular files for opaque IDs and refuses symlinks.
+
+Send a signed JSON trigger with `job_id`, `upload_id` and
+`mapping_version: "contacts-v1"` to HookScope's `/hooks/generic` endpoint.
+The importer accepts the forwarded reference at `POST /jobs` and returns HTTP
+202 only after job registration commits. Read `GET /jobs/JOB_ID` on its private
+service port for the durable progress report. Invalid triggers return 400,
+missing uploads return 404, and identity conflicts return 409.
+
+Staging validates the entire file before target writes. Revisions are canonical
+positive decimal integers up to 15 digits. External IDs use letters, digits,
+underscores or hyphens and contain at most 64 characters. Names and emails must
+be nonempty and fit the field limit. Email validation checks a basic address
+shape. Repeated external IDs invalidate every occurrence. Bad UTF-8, headers,
+column counts or CSV structure fail the job with zero target writes.
+
+Each executor claims a job lease and processes at most one configured batch
+before releasing it. A restart recovers expired leases. Exact payload bytes,
+write keys, attempts, first-send time, execution deadline, target identity and
+mapping survive restarts. The target mock commits contact changes and
+idempotency responses together. An older revision or changed bytes for an
+existing revision returns a conflict.
+
+HTTP 429 pauses the target until the persisted retry time. Network failures,
+HTTP 408 and selected 5xx responses retry within the original budget. Permanent
+target rejection becomes a row error. Authentication failure, exhausted budgets,
+expired idempotency coverage or changed configuration block the job with an
+explicit report. Blocked jobs require operator reconciliation before submitting
+a new job. The service provides no automatic reset of those safety decisions.
+
+Reports contain row ordinals, external IDs, statuses, attempts, sanitized error
+codes and target confirmation IDs. Successful rows are preserved across resume.
+Private SQLite databases contain contact payloads, so apply access restrictions
+and retention to both state volumes. The demonstration mock retains idempotency
+records until its data volume is removed. A production adapter must honor the
+configured minimum retention window.
