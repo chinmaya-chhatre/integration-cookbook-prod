@@ -290,3 +290,25 @@ Private SQLite databases contain contact payloads, so apply access restrictions
 and retention to both state volumes. The demonstration mock retains idempotency
 records until its data volume is removed. A production adapter must honor the
 configured minimum retention window.
+
+
+## 4. Signed CSV scenario tests
+
+The [happy-path suite](tests/test_csv_happy_paths.py) signs triggers with the shared
+generic fixture and passes them through the pinned HookScope receiver and the
+checked-in forwarding rule. Local HTTP services run the import intake and the
+CRM mock, with separate temporary databases for captures, import state and contacts.
+The executor advances one batch at a time so the tests can inspect durable progress.
+
+The [contacts fixture](fixtures/contacts.csv) includes a quoted comma, UTF-8 text
+and an embedded newline. Assertions compare exact CRM contact fields and persisted
+confirmations. The [partial fixture](fixtures/partial.csv) expects two successful
+contacts and one invalid row. The [empty fixture](fixtures/empty.csv) expects a
+completed zero-row report. Companion JSON files define the signed trigger and
+expected business results. All names and addresses are illustrative test data.
+
+Additional cases reopen the importer between batches and submit the same signed
+trigger after completion. They require stable reports and confirmations, with one
+target write per successful row. Run this suite with the pinned HookScope source
+on `PYTHONPATH` using `make test RECIPE=bulk-csv-import`. The full Python CI suites
+include these tests.

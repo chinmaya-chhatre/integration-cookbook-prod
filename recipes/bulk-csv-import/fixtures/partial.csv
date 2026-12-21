@@ -1,0 +1,4 @@
+external_id,name,email,revision
+beacon-001,"Beacon, Harbor Supplies",billing@beacon.example,7
+needs-review,Missing email address,invalid-email,1
+axis-003,Solar Axis,office@solar-axis.example,1

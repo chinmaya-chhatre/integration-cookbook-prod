@@ -1,0 +1,26 @@
+{
+  "trigger": {
+    "job_id": "partial-import",
+    "upload_id": "partial-upload",
+    "mapping_version": "contacts-v1"
+  },
+  "contacts": [
+    {
+      "external_id": "beacon-001",
+      "name": "Beacon, Harbor Supplies",
+      "email": "billing@beacon.example",
+      "revision": "7"
+    },
+    {
+      "external_id": "axis-003",
+      "name": "Solar Axis",
+      "email": "office@solar-axis.example",
+      "revision": "1"
+    }
+  ],
+  "total": 3,
+  "invalid_ordinals": [
+    2
+  ],
+  "status": "completed_with_errors"
+}

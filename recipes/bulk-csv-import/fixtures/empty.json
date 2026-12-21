@@ -1,0 +1,11 @@
+{
+  "trigger": {
+    "job_id": "empty-import",
+    "upload_id": "empty-upload",
+    "mapping_version": "contacts-v1"
+  },
+  "contacts": [],
+  "total": 0,
+  "invalid_ordinals": [],
+  "status": "completed"
+}
