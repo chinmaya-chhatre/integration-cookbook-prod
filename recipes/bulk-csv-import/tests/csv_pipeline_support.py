@@ -92,11 +92,13 @@ def csv_pipeline(request, tmp_path, monkeypatch):
                     rules=parse_rules(rules),
                     http_client=outbound,
                     admin_password=None,
+                    sleep=lambda _seconds: None,
                 )
             )
         )
         yield SimpleNamespace(
             case=case,
+            retry_attempts=rules["rules"][0]["retry"]["attempts"],
             checksum=checksum,
             settings=settings,
             runtime=runtime,

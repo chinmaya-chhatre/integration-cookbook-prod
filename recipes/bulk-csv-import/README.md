@@ -312,3 +312,9 @@ trigger after completion. They require stable reports and confirmations, with on
 target write per successful row. Run this suite with the pinned HookScope source
 on `PYTHONPATH` using `make test RECIPE=bulk-csv-import`. The full Python CI suites
 include these tests.
+
+The [failure scenarios](tests/test_csv_failure_modes.py) inject CRM HTTP 429
+and 500 responses after an initial batch commits. They check the retry delay,
+stable write keys, and preservation of confirmed rows across an importer restart.
+They also verify that a stale CSV revision leaves the newer contact intact and
+that resending a captured trigger after intake recovery produces one import.
