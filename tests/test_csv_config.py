@@ -93,7 +93,8 @@ def test_private_durable_stack_and_retry_rules():
     for name in ("importer", "crm"):
         assert not services[name].get("ports")
         assert services[name]["healthcheck"]
-    assert (RECIPE / ".wip").exists()
+    assert not (RECIPE / ".wip").exists()
+    assert (RECIPE / "CUSTOMER-PACK.md").is_file()
 
 
 def test_runtime_requires_valid_intake(configured, monkeypatch, tmp_path):

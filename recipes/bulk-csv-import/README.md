@@ -9,8 +9,8 @@ report that accounts for every input record.
 
 The importer stages bounded CSV input, persists row outcomes in SQLite and
 executes idempotent contact writes. The local CRM enforces monotonically
-increasing positive integer revisions. Broader provider fixtures, failure
-scenarios and the customer handoff pack are still being built.
+increasing positive integer revisions. Signed fixtures, failure scenarios,
+troubleshooting and a customer handover pack accompany the runtime.
 
 The source is an immutable UTF-8 CSV file registered in a private import
 directory. A signed generic HMAC webhook references that file by an opaque
@@ -211,7 +211,7 @@ docker compose -f docker-compose.base.yml -f recipes/bulk-csv-import/docker-comp
 The smoke script signs a trigger through HookScope, waits for a completed
 report and requires two contact confirmations. Run it again after restarting
 the importer and CRM to check the retained result. Health reports
-`executor_available: true` on the importer. The recipe remains work in progress.
+`executor_available: true` on the importer.
 
 The Compose stack extends the pinned HookScope base. The importer and CRM
 have private service ports. The importer mounts registered uploads read-only,
@@ -324,3 +324,10 @@ that resending a captured trigger after intake recovery produces one import.
 Use the [troubleshooting guide](TROUBLESHOOTING.md) to inspect durable reports,
 retry timing, worker leases and target pauses. It covers intake failures,
 partial results, restart recovery and reconciliation of blocked jobs.
+
+
+## 6. Customer handover
+
+Use the [customer pack](CUSTOMER-PACK.md) for discovery questions, FAQ,
+pilot acceptance and the go-live checklist. Confirm the customer's upload,
+mapping, target idempotency and recovery contracts before enabling live imports.
