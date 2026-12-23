@@ -318,3 +318,9 @@ and 500 responses after an initial batch commits. They check the retry delay,
 stable write keys, and preservation of confirmed rows across an importer restart.
 They also verify that a stale CSV revision leaves the newer contact intact and
 that resending a captured trigger after intake recovery produces one import.
+
+## 5. Troubleshooting
+
+Use the [troubleshooting guide](TROUBLESHOOTING.md) to inspect durable reports,
+retry timing, worker leases and target pauses. It covers intake failures,
+partial results, restart recovery and reconciliation of blocked jobs.
