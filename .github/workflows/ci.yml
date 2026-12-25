@@ -243,3 +243,19 @@ jobs:
       - name: Stop CSV import stack
         if: always()
         run: docker compose -f docker-compose.base.yml -f recipes/bulk-csv-import/docker-compose.yml down -v
+
+  trace-config-stack:
+    name: Tracing configuration stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HOOKSCOPE_RULES_FILE: ./recipes/trace-an-integration/rules.json
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start tracing configuration stack
+        run: docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker-compose.yml up --build --wait -d
+      - name: Verify monitoring and unavailable processing
+        run: docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker-compose.yml exec -T tracer python smoke.py
+      - name: Stop tracing configuration stack
+        if: always()
+        run: docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker-compose.yml down -v

@@ -1,0 +1,14 @@
+{
+  "rules": [
+    {
+      "name": "trace-event",
+      "source": "generic",
+      "target_url": "http://tracer:8080/events",
+      "retry": {
+        "attempts": 4,
+        "backoff_seconds": 1,
+        "max_backoff_seconds": 30
+      }
+    }
+  ]
+}

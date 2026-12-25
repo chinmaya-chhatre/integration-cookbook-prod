@@ -1,0 +1,66 @@
+# Merge after docker-compose.base.yml from the repository root.
+x-trace-service: &trace-service
+  build:
+    context: .
+    dockerfile: recipes/trace-an-integration/Dockerfile
+  env_file: ./recipes/trace-an-integration/recipe.env
+
+services:
+  tracer:
+    <<: *trace-service
+    volumes:
+      - trace-state:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+  target:
+    <<: *trace-service
+    command: ["python", "-m", "common.mocks", "crm", "--port", "9000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client; c=http.client.HTTPConnection('localhost',9000); c.request('GET','/contacts/startup'); assert c.getresponse().status == 404"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+  hookscope:
+    environment:
+      HOOKSCOPE_ADMIN_PASSWORD: cookbook-trace-admin
+      HOOKSCOPE_SECRET_GENERIC: cookbook-trace-trigger-secret
+    depends_on:
+      tracer:
+        condition: service_healthy
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=1d"]
+    volumes:
+      - ./recipes/trace-an-integration/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9090/-/ready"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+    depends_on:
+      tracer:
+        condition: service_healthy
+  grafana:
+    image: grafana/grafana:11.6.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: cookbook-trace-grafana
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:${TRACE_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./recipes/trace-an-integration/grafana-datasources.yml:/etc/grafana/provisioning/datasources/trace.yml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:3000/api/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
+volumes:
+  trace-state:

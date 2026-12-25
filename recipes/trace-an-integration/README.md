@@ -7,8 +7,8 @@ needs a searchable chain of evidence that survives retries, duplicates and repla
 
 ## 1. Problem and architecture
 
-This page defines the tracing design. The runtime, Compose services, Grafana
-panel and scenario tests are planned. The recipe carries `.wip` until its
+This page defines the tracing design and a runnable configuration bootstrap.
+Event processing, the Grafana panel and scenario tests are planned. The recipe carries `.wip` until its
 implementation, failure checks, runbook and customer handover are complete.
 
 The demonstration will use a signed generic HMAC event, the pinned HookScope
@@ -165,3 +165,50 @@ The on-call runbook will follow the event from capture through target
 confirmation, distinguish transport and business failures, and describe
 reconciliation before replay. The customer handover will establish ownership,
 retention, target recovery guarantees and launch acceptance thresholds.
+
+## 2. Configuration and startup
+
+Run from the repository root with Docker Compose available:
+
+```sh
+make up RECIPE=trace-an-integration
+docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker-compose.yml exec -T tracer python smoke.py
+```
+
+The stack starts the pinned HookScope receiver, a tracing bootstrap, a CRM-style
+target mock, Prometheus and Grafana. HookScope forwards generic events to
+`http://tracer:8080/events` with four attempts and bounded retry backoff.
+The bootstrap validates settings before listening. Its health endpoint reports
+`processing_available: false` and event submissions receive HTTP 503.
+Event processing and target writes require the core handler implementation.
+A healthy container establishes configuration readiness only. Captures and
+retry attempts describe transport activity while business processing is pending.
+
+Prometheus scrapes the bootstrap every five seconds. The availability gauge
+`cookbook_trace_processing_available` remains zero until processing exists.
+Grafana has a provisioned Prometheus datasource. The scenario dashboard is
+planned. Open [local Grafana](http://localhost:3000) with user `admin` and
+password `cookbook-trace-grafana`. Set `TRACE_GRAFANA_PORT` if port 3000 is busy.
+Grafana and HookScope bind to loopback. The handler, target and Prometheus are
+reachable through the Compose network. These fixed passwords and tokens are
+demonstration values for local use only.
+
+| Setting | Value in recipe.env | Validation |
+|---|---|---|
+| TRACE_STATE_DB | /data/trace.sqlite3 | Absolute file path without parent traversal |
+| TRACE_TARGET_ORIGIN | http://target:9000 | HTTPS origin without credentials, path, query or fragment |
+| TRACE_ALLOW_LOCAL_HTTP | true | Explicit exception for target, localhost or 127.0.0.1 only |
+| TRACE_TARGET_TOKEN | cookbook-trace-target-token | Nonempty token without surrounding whitespace or control characters |
+| TRACE_MAX_BODY_BYTES | 65536 | Integer from 1 through 1048576 |
+| TRACE_REQUEST_TIMEOUT_SECONDS | 5 | Integer from 1 through 30 |
+
+The named `trace-state` volume reserves durable handler storage for the core
+implementation. The mock and monitoring data are disposable.
+Stop the stack with `docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker-compose.yml down`
+to retain named volumes. `make down RECIPE=trace-an-integration` discards the
+receiver and handler volumes. Use it only when intentionally resetting local data.
+
+The startup smoke check requires a scraped zero availability metric, the
+provisioned Grafana datasource, a reachable target and explicit HTTP 503 from
+the handler. CI builds and starts this same stack in addition to validating
+Compose syntax and running the Python configuration tests.
