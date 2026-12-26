@@ -254,7 +254,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Start tracing configuration stack
         run: docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker-compose.yml up --build --wait -d
-      - name: Verify monitoring and unavailable processing
+      - name: Verify signed processing and tracing dashboard
         run: docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker-compose.yml exec -T tracer python smoke.py
       - name: Stop tracing configuration stack
         if: always()

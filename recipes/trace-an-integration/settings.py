@@ -13,6 +13,7 @@ class Settings:
     target_token: str = field(repr=False)
     max_body_bytes: int = 65536
     request_timeout: int = 5
+    trigger_secret: str = field(default="", repr=False)
 
 
 def load_settings() -> Settings:
@@ -53,4 +54,7 @@ def load_settings() -> Settings:
     timeout = int(os.environ.get("TRACE_REQUEST_TIMEOUT_SECONDS", "5"))
     if not 1 <= limit <= 1048576 or not 1 <= timeout <= 30:
         raise ValueError("Tracing request limits are outside their supported bounds")
-    return Settings(state, origin, token, limit, timeout)
+    trigger_secret = os.environ.get("TRACE_TRIGGER_SECRET", "")
+    if not trigger_secret or trigger_secret != trigger_secret.strip():
+        raise ValueError("TRACE_TRIGGER_SECRET must be nonempty without surrounding whitespace")
+    return Settings(state, origin, token, limit, timeout, trigger_secret)

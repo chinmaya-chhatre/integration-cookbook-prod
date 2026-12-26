@@ -23,6 +23,7 @@ def load(name, filename):
 
 
 settings = load("trace_config_settings", "settings.py")
+core = load("trace_core_tests", "trace_core.py")
 
 
 @pytest.fixture
@@ -95,10 +96,14 @@ def test_private_services_monitoring_and_durable_state():
     assert (RECIPE / ".wip").exists()
 
 
-def test_bootstrap_never_claims_event_acceptance(configured, monkeypatch):
+def test_runtime_checks_readiness_and_rejects_unsigned_events(configured, monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "trace_core", core)
     monkeypatch.setitem(sys.modules, "settings", settings)
     runtime = load("trace_config_bootstrap", "bootstrap.py")
     server = runtime.ThreadingHTTPServer(("127.0.0.1", 0), runtime.Handler)
+    from dataclasses import replace
+
+    server.tracer = core.Tracer(replace(configured, state_db=str(tmp_path / "trace.db")))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     connection = HTTPConnection(*server.server_address, timeout=2)
@@ -106,15 +111,15 @@ def test_bootstrap_never_claims_event_acceptance(configured, monkeypatch):
         connection.request("GET", "/healthz")
         response = connection.getresponse()
         assert response.status == 200
-        assert json.loads(response.read()) == {"status": "ready", "processing_available": False}
+        assert json.loads(response.read()) == {"status": "ready", "processing_available": True}
         connection.request("GET", "/metrics")
         response = connection.getresponse()
         assert response.status == 200
-        assert b"cookbook_trace_processing_available 0" in response.read()
+        assert b"cookbook_trace_processing_available 1" in response.read()
         connection.request("POST", "/events", body=b"{}")
         response = connection.getresponse()
-        assert response.status == 503
-        assert json.loads(response.read()) == {"error": "processing_unavailable"}
+        assert response.status == 401
+        assert json.loads(response.read()) == {"error": "invalid_signature"}
         connection.request("GET", "/missing")
         response = connection.getresponse()
         assert response.status == 404
@@ -127,6 +132,7 @@ def test_bootstrap_never_claims_event_acceptance(configured, monkeypatch):
 
 
 def test_invalid_settings_prevent_listener_start(configured, monkeypatch):
+    monkeypatch.setitem(sys.modules, "trace_core", core)
     monkeypatch.setitem(sys.modules, "settings", settings)
     runtime = load("trace_config_startup", "bootstrap.py")
     monkeypatch.setenv("TRACE_TARGET_TOKEN", "")

@@ -52,6 +52,8 @@ services:
     ports:
       - "127.0.0.1:${TRACE_GRAFANA_PORT:-3000}:3000"
     volumes:
+      - ./recipes/trace-an-integration/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/trace.yml:ro
+      - ./recipes/trace-an-integration/grafana-dashboard.json:/etc/grafana/trace-dashboards/trace.json:ro
       - ./recipes/trace-an-integration/grafana-datasources.yml:/etc/grafana/provisioning/datasources/trace.yml:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:3000/api/health"]
