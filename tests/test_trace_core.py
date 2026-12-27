@@ -225,3 +225,67 @@ def test_duplicate_json_key_is_rejected(stack):
     value = body().replace(b'"event_id": "evt-1"', b'"event_id": "evt-1", "event_id": "evt-2"')
     assert tracer.process(value)[0] == 400
     assert not target.requests
+
+
+def test_signed_scenario_fixtures_keep_traces_distinct_and_durable(stack):
+    cfg, _, target, server = stack
+    records = []
+    server.tracer = core.Tracer(cfg, log=records.append)
+    confirmed = {}
+    for name in ("new-contact", "unicode-contact", "independent-contact"):
+        raw = (RECIPE / "fixtures" / (name + ".json")).read_bytes()
+        event = json.loads(raw)
+        signed = generic(raw, cfg.trigger_secret)
+        connection = HTTPConnection(*server.server_address, timeout=3)
+        try:
+            connection.request(
+                "POST",
+                "/events",
+                signed.body,
+                {**signed.all_headers(), "X-Correlation-ID": "transport-only"},
+            )
+            response = connection.getresponse()
+            assert response.status == 200
+            result = json.loads(response.read())
+        finally:
+            connection.close()
+        assert result["state"] == "confirmed"
+        assert result["event_id"] == event["event_id"]
+        assert result["correlation_id"] == event["correlation_id"]
+        assert len(result["attempts"]) == 1
+        attempt = result["attempts"][0]
+        assert attempt["outcome"] == "confirmed" and attempt["target_status"] == 201
+        assert attempt["elapsed_seconds"] >= 0
+        actual = target.requests[-1]
+        assert actual.headers["x-correlation-id"] == event["correlation_id"]
+        assert actual.headers["x-attempt-id"] == attempt["attempt_id"]
+        assert actual.headers["idempotency-key"] == result["operation_key"]
+        assert target.contacts[result["operation_key"]] == {
+            **event["payload"],
+            "event_id": event["event_id"],
+            "correlation_id": event["correlation_id"],
+            "id": result["operation_key"],
+        }
+        confirmed[event["event_id"]] = (raw, result)
+
+    assert len(target.contacts) == len(target.requests) == 3
+    assert len({r["attempt_id"] for r in records}) == 3
+    assert {r["correlation_id"] for r in records} == {
+        "onboarding-acme-2026",
+        "renewal-north-2026",
+    }
+    restarted = core.Tracer(cfg)
+    for event_id, (raw, result) in confirmed.items():
+        assert restarted.evidence(event_id) == result
+        status, replayed = restarted.process(raw)
+        assert status == 200 and replayed["deliveries"] == 2
+        assert replayed["attempts"] == result["attempts"]
+    assert len(target.requests) == 3
+    metrics = restarted.metrics().decode()
+    assert 'outcome="confirmed"} 3' in metrics
+    assert "cookbook_trace_target_duration_seconds_count 3" in metrics
+    serialized = json.dumps(records) + json.dumps([v[1] for v in confirmed.values()]) + metrics
+    for raw, _ in confirmed.values():
+        for value in json.loads(raw)["payload"].values():
+            assert value not in serialized
+    assert cfg.target_token not in serialized and cfg.trigger_secret not in serialized

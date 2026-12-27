@@ -174,3 +174,7 @@ docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker
 Use it when intentionally resetting local data. The recipe retains its `.wip`
 marker while the full scenario fixtures, failure checks, on-call runbook and
 customer handover are being completed.
+
+## 4. Happy-path tests
+
+See the [signed scenario checks](TESTING.md) for fixture coverage and execution.

@@ -1,0 +1,10 @@
+{
+  "event_id": "contact-created-1042",
+  "correlation_id": "onboarding-acme-2026",
+  "event_type": "contact.upsert",
+  "schema_version": 1,
+  "payload": {
+    "name": "Asha Patil",
+    "email": "asha@example.test"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "event_id": "contact-created-2042",
+  "correlation_id": "renewal-north-2026",
+  "event_type": "contact.upsert",
+  "schema_version": 1,
+  "payload": {
+    "name": "Sam Lee",
+    "email": "sam@example.test"
+  }
+}
