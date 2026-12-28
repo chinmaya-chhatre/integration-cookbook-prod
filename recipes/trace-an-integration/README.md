@@ -178,3 +178,10 @@ customer handover are being completed.
 ## 4. Happy-path tests
 
 See the [signed scenario checks](TESTING.md) for fixture coverage and execution.
+
+## 5. Failure-mode tests
+
+The [failure and recovery scenarios](TESTING.md#failure-and-recovery-scenarios)
+cover signed capture replay after an intake outage, durable rate-limit deadlines,
+attempt-budget exhaustion, target uncertainty and reordered deliveries. Each
+scenario checks the recorded outcome and whether another target write occurred.
