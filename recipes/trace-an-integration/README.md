@@ -172,8 +172,7 @@ docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker
 
 `make down RECIPE=trace-an-integration` discards the receiver and handler volumes.
 Use it when intentionally resetting local data. The recipe retains its `.wip`
-marker while the full scenario fixtures, failure checks, on-call runbook and
-customer handover are being completed.
+marker while the customer handover is being completed.
 
 ## 4. Happy-path tests
 
@@ -185,3 +184,10 @@ The [failure and recovery scenarios](TESTING.md#failure-and-recovery-scenarios)
 cover signed capture replay after an intake outage, durable rate-limit deadlines,
 attempt-budget exhaustion, target uncertainty and reordered deliveries. Each
 scenario checks the recorded outcome and whether another target write occurred.
+
+## 6. Troubleshooting and on-call response
+
+Use the [on-call runbook](RUNBOOK.md) to trace one operation, interpret forwarding
+and target evidence, recover eligible retries, investigate uncertain writes, and
+check logs, Prometheus and Grafana. It also covers data preservation and incident
+handover.
