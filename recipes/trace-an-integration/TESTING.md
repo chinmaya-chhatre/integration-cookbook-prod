@@ -54,4 +54,5 @@ described in the recipe README.
 
 The lost-reply test also checks that evidence, logs and metrics exclude the
 upstream exception text, contact email and target credential. The full Python
-3.11 and 3.12 CI suites include these scenarios while the recipe is in progress.
+3.11 and 3.12 CI suites include these scenarios. The completed-recipe matrix also
+runs this recipe's failure and recovery checks.

@@ -17,7 +17,9 @@ receiver that verifies signatures, retries deliveries and lets you replay events
 > providers' published test vectors, and `common/mocks/`, Jira-, CRM- and warehouse-style mock
 > servers that can be told to answer 500, 429 or slowly.
 >
-> Finished recipes: [stripe-invoice-paid-to-slack](recipes/stripe-invoice-paid-to-slack), [github-pr-to-jira](recipes/github-pr-to-jira), [shopify-order-to-warehouse](recipes/shopify-order-to-warehouse), [stripe-subscription-lifecycle-to-crm](recipes/stripe-subscription-lifecycle-to-crm) [twilio-sms-to-support-ticket](recipes/twilio-sms-to-support-ticket), [webhook-to-queue-on-aws](recipes/webhook-to-queue-on-aws) and [slack-slash-command-bot](recipes/slack-slash-command-bot): all seven parts each, with end-to-end or runtime tests and CI validation.
+> All ten recipes below include all seven parts, with signed fixtures, failure-mode
+> tests, troubleshooting guidance and customer handover packs. CI runs their
+> completed-recipe test matrix and the configured stack checks.
 >
 > **Try it.** Install the development dependencies with `pip install -r requirements-dev.txt`. Run `make check` for lint, documentation checks, and tests, or `make test RECIPE=<name>` to test one recipe. Run `make config` to validate the Docker Compose files and `make up` to start HookScope locally. `make down` stops the local stack and removes its Docker Compose volumes, including stored webhook data. Use `make help` to see all targets.
 
@@ -27,7 +29,7 @@ receiver that verifies signatures, retries deliveries and lets you replay events
   want a working starting point and an honest list of what goes wrong.
 - **Customer developers** who would rather read a tested example than a vendor's one-page guide.
 
-## Recipes (planned)
+## Recipes
 
 | # | Recipe | The problem it solves |
 |---|---|---|

@@ -171,8 +171,7 @@ docker compose -f docker-compose.base.yml -f recipes/trace-an-integration/docker
 ```
 
 `make down RECIPE=trace-an-integration` discards the receiver and handler volumes.
-Use it when intentionally resetting local data. The recipe retains its `.wip`
-marker while the customer handover is being completed.
+Use it when intentionally resetting local data.
 
 ## 4. Happy-path tests
 
@@ -191,3 +190,10 @@ Use the [on-call runbook](RUNBOOK.md) to trace one operation, interpret forwardi
 and target evidence, recover eligible retries, investigate uncertain writes, and
 check logs, Prometheus and Grafana. It also covers data preservation and incident
 handover.
+
+## 7. Customer handover
+
+Use the [customer pack](CUSTOMER-PACK.md) for discovery questions, operator FAQ,
+pilot acceptance evidence and a go-live checklist. It identifies the target
+contracts, access controls and recovery decisions to resolve with the customer
+before enabling live traffic.

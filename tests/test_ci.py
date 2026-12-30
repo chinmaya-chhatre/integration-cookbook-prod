@@ -28,6 +28,10 @@ def test_finished_queue_recipe_runs_in_the_ci_matrix():
     assert "webhook-to-queue-on-aws" in list_recipes.recipes(ROOT)
 
 
+def test_finished_tracing_recipe_runs_in_the_ci_matrix():
+    assert "trace-an-integration" in list_recipes.recipes(ROOT)
+
+
 def test_recipes_are_the_non_underscore_folders(tmp_path):
     for name in ("stripe-invoice-paid-to-slack", "_template", ".hidden", "github-pr-to-jira"):
         (tmp_path / "recipes" / name).mkdir(parents=True)

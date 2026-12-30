@@ -93,7 +93,7 @@ def test_private_services_monitoring_and_durable_state():
     assert scrape["static_configs"][0]["targets"] == ["tracer:8080"]
     datasource = yaml.safe_load((RECIPE / "grafana-datasources.yml").read_text())["datasources"][0]
     assert datasource["url"] == "http://prometheus:9090"
-    assert (RECIPE / ".wip").exists()
+    assert not (RECIPE / ".wip").exists()
 
 
 def test_runtime_checks_readiness_and_rejects_unsigned_events(configured, monkeypatch, tmp_path):
