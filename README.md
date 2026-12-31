@@ -56,9 +56,13 @@ Each lives in `recipes/<name>/` and is finished only when it has all seven parts
 6. **Troubleshooting**: symptom, likely cause, how to check, how to fix, with real log and metric examples
 7. **Customer pack**: FAQ, discovery questions and a go-live checklist for that integration
 
-## Solutions Engineer documents (planned)
+## Solutions Engineer documents
 
-Integration design checklist, discovery question bank, proof-of-concept plan and success
+Use the [integration design checklist](docs/integration-design-checklist.md) to review an
+integration's boundaries, data contract, delivery behavior, recovery and acceptance evidence
+with the customer and service owners.
+
+Planned documents include a discovery question bank, proof-of-concept plan and success
 criteria, go-live checklist, a troubleshooting decision tree, answers to common security
 questionnaire questions, a sizing and rate-limit worksheet, and a guide to choosing between
 push, pull and batch.
