@@ -62,8 +62,10 @@ Use the [integration design checklist](docs/integration-design-checklist.md) to 
 integration's boundaries, data contract, delivery behavior, recovery and acceptance evidence
 with the customer and service owners.
 
-Planned documents include a discovery question bank, proof-of-concept plan and success
-criteria, go-live checklist, a troubleshooting decision tree, answers to common security
+Use the [discovery question bank](docs/discovery-question-bank.md) to gather evidence for
+push, pull and batch interfaces, record open decisions and prepare a design review.
+
+Planned documents include a proof-of-concept plan and success criteria, go-live checklist, a troubleshooting decision tree, answers to common security
 questionnaire questions, a sizing and rate-limit worksheet, and a guide to choosing between
 push, pull and batch.
 
