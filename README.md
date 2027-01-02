@@ -65,7 +65,10 @@ with the customer and service owners.
 Use the [discovery question bank](docs/discovery-question-bank.md) to gather evidence for
 push, pull and batch interfaces, record open decisions and prepare a design review.
 
-Planned documents include a proof-of-concept plan and success criteria, go-live checklist, a troubleshooting decision tree, answers to common security
+Use the [proof-of-concept plan and success-criteria template](docs/proof-of-concept-plan.md)
+to agree scope, measurable acceptance criteria, execution steps and a results review.
+
+Planned documents include a go-live checklist, a troubleshooting decision tree, answers to common security
 questionnaire questions, a sizing and rate-limit worksheet, and a guide to choosing between
 push, pull and batch.
 
